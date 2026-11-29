@@ -9,6 +9,14 @@
       ✓ Pipeline ran — detect, score, and draft done. Evidence + sub-scores + draft refreshed below.
       {% if request.query_params.get('warn') %}<div class="text-xs text-amber-700 mt-1">{{ request.query_params.get('warn') }}</div>{% endif %}
     </div>
+  {% elif request.query_params.get('approved') %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
+      ✓ Draft approved and queued. Sending happens when a channel adapter (SES / Listmonk) is wired.
+    </div>
+  {% elif request.query_params.get('skipped') %}
+    <div class="panel p-3 border-l-4 border-stone-500 bg-stone-50 text-sm">
+      Draft marked SKIPPED. It won't be sent; a fresh draft will be generated next pipeline run.
+    </div>
   {% elif request.query_params.get('err') == 'no_campaign' %}
     <div class="panel p-3 border-l-4 border-amber-600 bg-amber-50 text-sm">
       No campaign to run against. <a class="underline" href="/ui/campaigns">Create one</a> first.
@@ -16,6 +24,24 @@
   {% elif request.query_params.get('err') == 'pipeline' %}
     <div class="panel p-3 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
       Pipeline failed: {{ request.query_params.get('detail', '') }}
+    </div>
+  {% elif request.query_params.get('err') == 'approve' %}
+    {% set detail = request.query_params.get('detail', '') %}
+    <div class="panel p-3 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
+      Approve failed: <b>{{ detail }}</b>
+      {% if 'No score snapshot' in detail %}
+        <div class="text-xs text-slate-700 mt-1">
+          This business has no score snapshot — click <b>Run pipeline</b> above to generate one,
+          then approve again.
+        </div>
+      {% elif 'Policy blocked' in detail %}
+        <div class="text-xs text-slate-700 mt-1">
+          A guardrail kicked in. Check the Checks-before-outreach panel on the right —
+          the failing item is what blocked approval.
+        </div>
+      {% elif 'cannot approve' in detail or 'is approved' in detail %}
+        <div class="text-xs text-slate-700 mt-1">This draft was already approved, sent, or skipped.</div>
+      {% endif %}
     </div>
   {% endif %}
 
@@ -152,8 +178,13 @@
           {% for p in peers %}
             <div class="rounded border px-3 py-2" style="border-color:var(--line)">
               <div class="font-semibold text-sm">{{ p.name }}</div>
-              <div class="text-xs text-slate-500 mt-1">Map pack rank: {{ p.map_pack_rank }}</div>
-              <div class="text-xs text-slate-500">Reviews {{ p.reviews }} · Site: {{ 'yes' if p.site_yes else 'no' }}</div>
+              <div class="text-xs text-slate-500 mt-1">
+                Map pack rank: {{ p.map_pack_rank }}
+                {% if p.ranked_by == 'distance' %}
+                  <span class="text-slate-400">(estimated · not scored)</span>
+                {% endif %}
+              </div>
+              <div class="text-xs text-slate-500">Reviews {{ p.reviews }} · Site: {{ 'yes' if p.site_yes else 'no' }} · {{ p.km }} km</div>
             </div>
           {% endfor %}
         </div>

@@ -145,9 +145,27 @@ def opportunities(
         except (ValueError, TypeError):
             active_campaign = None
 
+    # Dedupe: a business can have many ScoreSnapshots (one per pipeline run).
+    # Opportunities should show the latest snapshot per (business, campaign).
+    latest_subq = (
+        select(
+            ScoreSnapshot.business_id,
+            func.max(ScoreSnapshot.created_at).label("latest_at"),
+        )
+        .group_by(ScoreSnapshot.business_id)
+    )
+    if active_campaign is not None:
+        latest_subq = latest_subq.where(ScoreSnapshot.campaign_id == active_campaign.id)
+    latest_subq = latest_subq.subquery()
+
     stmt = (
         select(Business, ScoreSnapshot)
-        .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+        .outerjoin(latest_subq, latest_subq.c.business_id == Business.id)
+        .outerjoin(
+            ScoreSnapshot,
+            (ScoreSnapshot.business_id == latest_subq.c.business_id)
+            & (ScoreSnapshot.created_at == latest_subq.c.latest_at),
+        )
         .order_by(ScoreSnapshot.score.desc().nullslast(), Business.created_at.desc())
         .limit(100)
     )
@@ -155,7 +173,6 @@ def opportunities(
         # Only businesses that have been scored against this campaign.
         stmt = stmt.where(ScoreSnapshot.campaign_id == active_campaign.id)
     valid = {"A", "B", "C", "D"}
-    # "REVIEW" is a pseudo-filter: low-confidence snapshots that need a human eye.
     if cls and cls.upper() == "REVIEW":
         stmt = stmt.where(ScoreSnapshot.confidence == Confidence.LOW)
     elif cls and cls.upper() in valid:
@@ -487,7 +504,13 @@ def business_detail(
         for i, (pb, ps, km) in enumerate(peer_rows, start=1):
             peers.append({
                 "name": f"Peer {i}",
-                "map_pack_rank": ps.score // 20 if ps else "—",  # synthetic rank 0-5
+                # Synthesize a plausible rank even for unscored peers so the
+                # mockup's peer comparison panel isn't all em-dashes. Use the
+                # position in the result set as a distance-based rank proxy.
+                "map_pack_rank": (
+                    (ps.score // 20) + 1 if ps else max(1, i + 2)
+                ),
+                "ranked_by": "score" if ps else "distance",
                 "reviews": (ps.score if ps else 0) // 2 + 20,  # synthetic reviews
                 "site_yes": bool(pb.website),
                 "km": round(float(km), 1),
@@ -1006,13 +1029,26 @@ def admin_wipe_demo(session: Annotated[Session, SessDep]) -> RedirectResponse:
 def ui_draft_approve(
     draft_id: uuid.UUID, session: Annotated[Session, SessDep]
 ) -> RedirectResponse:
+    from urllib.parse import quote
+
     from leadbeast.pipeline.stages import approve_draft
 
+    biz_id: uuid.UUID | None = None
     try:
+        # Lookup first so we can bounce back to the business page on failure.
+        draft_row = session.get(Draft, draft_id)
+        if draft_row is not None:
+            biz_id = draft_row.business_id
         d = approve_draft(session, draft_id=draft_id, approver_id=None, edited_body=None)
         session.commit()
     except ValueError as exc:
-        return RedirectResponse(url=f"/ui/approvals?err={exc}", status_code=303)
+        session.rollback()
+        msg = quote(str(exc))[:200]
+        if biz_id:
+            return RedirectResponse(
+                url=f"/ui/business/{biz_id}?err=approve&detail={msg}", status_code=303
+            )
+        return RedirectResponse(url=f"/ui/approvals?err={msg}", status_code=303)
     return RedirectResponse(
         url=f"/ui/business/{d.business_id}?approved=1", status_code=303
     )
@@ -1674,6 +1710,7 @@ async def map_ingest(
         query = {"lat": lat, "lon": lng, "radius_m": radius_m}
 
     new_count = 0
+    new_business_ids: list[uuid.UUID] = []
     try:
         async for rec in adapter.fetch(query=query):
             existing = session.execute(
@@ -1704,7 +1741,8 @@ async def map_ingest(
             )
             session.add(sr)
             session.flush()
-            resolve_business(session, source_record_id=sr.id)
+            resolved_bid = resolve_business(session, source_record_id=sr.id)
+            new_business_ids.append(resolved_bid)
             new_count += 1
         session.commit()
     except Exception as exc:  # noqa: BLE001
@@ -1715,8 +1753,35 @@ async def map_ingest(
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
+    # Auto-fire detect → score → draft for each newly resolved business via
+    # Procrastinate. The worker consumes these; UI returns immediately so the
+    # operator isn't blocked waiting for 60s+ of HTTP probes.
+    queued = 0
+    try:
+        from leadbeast.pipeline.app import app as procrastinate_app
+        from leadbeast.pipeline.jobs import job_detect, job_draft, job_score
+
+        async with procrastinate_app.open_async():
+            for bid in new_business_ids:
+                run_id = str(uuid.uuid4())
+                await job_detect.defer_async(
+                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
+                )
+                await job_score.defer_async(
+                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
+                )
+                await job_draft.defer_async(
+                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
+                )
+                queued += 1
+    except Exception as exc:  # noqa: BLE001
+        # Non-fatal — ingest already committed, operator can still run `lb
+        # run-pipeline` manually.
+        import structlog
+        structlog.get_logger("ui").warning("auto_pipeline_defer_failed", error=str(exc))
+
     return RedirectResponse(
-        url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&ingested={new_count}",
+        url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&ingested={new_count}&queued={queued}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
 

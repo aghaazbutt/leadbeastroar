@@ -14,6 +14,23 @@
     </div>
   </div>
 
+  {% if request.query_params.get('err') %}
+    <div class="panel p-3 mb-4 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
+      Approve failed: <b>{{ request.query_params.get('err') }}</b>
+      {% if 'No score snapshot' in request.query_params.get('err', '') %}
+        <div class="text-xs text-slate-700 mt-1">
+          Fix: open the business and click <b>Run pipeline</b>. That generates a score snapshot,
+          after which Approve will pass the policy check.
+        </div>
+      {% elif 'Policy blocked' in request.query_params.get('err', '') %}
+        <div class="text-xs text-slate-700 mt-1">
+          A guardrail kicked in (DNC flag, missing contact, class too low, …). Open the
+          business, check the policy reasons, and re-approve when resolved.
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+
   <div class="space-y-4">
     {% for draft, biz in drafts %}
       <div class="panel p-5">
