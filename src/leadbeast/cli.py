@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from leadbeast.adapters.source.csv_adapter import CsvSourceAdapter
 from leadbeast.adapters.source.osm import OsmOverpassAdapter
+from leadbeast.adapters.source.places import GooglePlacesAdapter
 from leadbeast.db.models import (
     Business,
     Campaign,
@@ -147,6 +148,85 @@ async def _ingest_osm(
         async for rec in adapter.fetch(
             query={"lat": lat, "lon": lon, "radius_m": radius_m, "categories": categories}
         ):
+            existing = session.execute(
+                select(SourceRecord).where(
+                    SourceRecord.source_key == rec.source_key,
+                    SourceRecord.external_id == rec.external_id,
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                skipped += 1
+                continue
+            sr = SourceRecord(
+                source_key=rec.source_key,
+                external_id=rec.external_id,
+                raw={
+                    "name": rec.name,
+                    "website": rec.website,
+                    "phone": rec.phone,
+                    "email": rec.email,
+                    "address": rec.address,
+                    "city": rec.city,
+                    "region": rec.region,
+                    "country": rec.country,
+                    "category": rec.category,
+                    "latitude": str(rec.latitude) if rec.latitude is not None else None,
+                    "longitude": str(rec.longitude) if rec.longitude is not None else None,
+                    "employee_count_est": rec.employee_count_est,
+                },
+            )
+            session.add(sr)
+            session.flush()
+            resolve_business(session, source_record_id=sr.id)
+            count += 1
+        session.commit()
+        typer.echo(f"Ingested {count} new, skipped {skipped} duplicate into {campaign_name}")
+
+
+@ingest_app.command("places")
+def ingest_places(
+    campaign: str,
+    lat: float = typer.Option(..., help="Latitude of center point"),
+    lon: float = typer.Option(..., help="Longitude of center point"),
+    radius_m: int = typer.Option(5000, help="Search radius in meters (max 50000)"),
+    type: str = typer.Option("", help="Optional Google Places type (e.g. dentist, lawyer)"),
+    keyword: str = typer.Option("", help="Optional free-text keyword"),
+    max_pages: int = typer.Option(1, help="Pages of 20 to fetch (1-3)"),
+) -> None:
+    """Ingest businesses around a point from Google Places (requires API key)."""
+    asyncio.run(_ingest_places(campaign, lat, lon, radius_m, type, keyword, max_pages))
+
+
+async def _ingest_places(
+    campaign_name: str,
+    lat: float,
+    lon: float,
+    radius_m: int,
+    place_type: str,
+    keyword: str,
+    max_pages: int,
+) -> None:
+    with SessionLocal() as session:
+        c = session.execute(select(Campaign).where(Campaign.name == campaign_name)).scalar_one_or_none()
+        if c is None:
+            typer.echo(f"Campaign '{campaign_name}' not found", err=True)
+            raise typer.Exit(code=2)
+
+        adapter = GooglePlacesAdapter()
+        q: dict[str, object] = {
+            "lat": lat,
+            "lon": lon,
+            "radius_m": radius_m,
+            "max_pages": max_pages,
+        }
+        if place_type:
+            q["type"] = place_type
+        if keyword:
+            q["keyword"] = keyword
+
+        count = 0
+        skipped = 0
+        async for rec in adapter.fetch(query=q):
             existing = session.execute(
                 select(SourceRecord).where(
                     SourceRecord.source_key == rec.source_key,
