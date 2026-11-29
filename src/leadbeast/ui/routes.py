@@ -970,7 +970,10 @@ def campaigns_delete(
     if c is None:
         return RedirectResponse(url="/ui/campaigns?err=notfound", status_code=303)
 
-    for model in (Draft, ScoreSnapshot, EvidenceEvent, PipelineRun, CallTask, ConversationMessage):
+    # Only wipe rows that are actually campaign-scoped. EvidenceEvent, CallTask,
+    # ConversationMessage, PanicAlert are business-scoped (shared across
+    # campaigns), so we leave them. Trying to filter them by campaign_id throws.
+    for model in (Draft, ScoreSnapshot, PipelineRun):
         session.execute(sql_delete(model).where(model.campaign_id == campaign_id))
     session.delete(c)
     session.commit()
@@ -1962,3 +1965,200 @@ def launch_delete(
     session.delete(launch)
     session.commit()
     return RedirectResponse(url="/ui/launch", status_code=303)
+
+
+# --- M20 Deal-to-Delivery ----------------------------------------------
+
+
+_DEAL_STAGE_ORDER = [
+    DealStage.LEAD,
+    DealStage.QUOTED,
+    DealStage.AGREED,
+    DealStage.INVOICED,
+    DealStage.DELIVERED,
+    DealStage.NEXT_SALE,
+]
+
+
+@router.get("/deals", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def deals(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    campaign: str | None = None,
+) -> HTMLResponse:
+    active_campaign: Campaign | None = None
+    if campaign:
+        try:
+            active_campaign = session.get(Campaign, uuid.UUID(campaign))
+        except (ValueError, TypeError):
+            active_campaign = None
+
+    stmt = (
+        select(Deal, Business)
+        .join(Business, Business.id == Deal.business_id)
+        .order_by(Deal.updated_at.desc())
+    )
+    if active_campaign is not None:
+        stmt = stmt.where(Deal.campaign_id == active_campaign.id)
+    rows = list(session.execute(stmt).all())
+
+    by_stage: dict[str, list[dict[str, object]]] = {s.value: [] for s in DealStage}
+    revenue_won_cents = 0
+    open_pipeline_cents = 0
+    for deal, biz in rows:
+        item = {
+            "id": str(deal.id),
+            "business_id": str(biz.id),
+            "business_name": biz.name,
+            "city": biz.city,
+            "quote_cents": deal.quote_cents,
+            "quote_usd": f"${deal.quote_cents / 100:.0f}" if deal.quote_cents else "—",
+            "stage": deal.stage.value,
+            "notes": deal.notes,
+            "updated_at": deal.updated_at,
+            "agreement_date": deal.agreement_date,
+            "invoice_date": deal.invoice_date,
+            "delivered_date": deal.delivered_date,
+            "next_sale_due": deal.next_sale_due,
+        }
+        by_stage[deal.stage.value].append(item)
+        if deal.stage in (DealStage.DELIVERED, DealStage.NEXT_SALE):
+            revenue_won_cents += deal.quote_cents
+        elif deal.stage in (DealStage.QUOTED, DealStage.AGREED, DealStage.INVOICED):
+            open_pipeline_cents += deal.quote_cents
+
+    campaigns = list(
+        session.execute(select(Campaign).order_by(Campaign.created_at.desc())).scalars()
+    )
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "deals.html",
+        {
+            "nav_active": "deals",
+            "stages": [s.value for s in _DEAL_STAGE_ORDER] + [DealStage.LOST.value],
+            "by_stage": by_stage,
+            "total_deals": len(rows),
+            "revenue_won_usd": f"${revenue_won_cents / 100:,.0f}",
+            "open_pipeline_usd": f"${open_pipeline_cents / 100:,.0f}",
+            "campaigns": [{"id": str(c.id), "name": c.name} for c in campaigns],
+            "active_campaign": (
+                {"id": str(active_campaign.id), "name": active_campaign.name}
+                if active_campaign
+                else None
+            ),
+        },
+    )
+
+
+@router.post("/deals/create", dependencies=[UiAuthDep])
+def deals_create(
+    session: Annotated[Session, SessDep],
+    business_id: Annotated[str, Form()],
+    quote_usd: Annotated[str, Form()] = "0",
+    campaign_id: Annotated[str | None, Form()] = None,
+    notes: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    try:
+        bid = uuid.UUID(business_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="bad business id")
+    cid: uuid.UUID | None = None
+    if campaign_id:
+        try:
+            cid = uuid.UUID(campaign_id)
+        except (ValueError, TypeError):
+            cid = None
+
+    try:
+        quote_cents = int(float(quote_usd) * 100)
+    except ValueError:
+        quote_cents = 0
+
+    # Don't duplicate an existing open deal for the same (biz, campaign).
+    existing = session.execute(
+        select(Deal)
+        .where(Deal.business_id == bid)
+        .where(Deal.campaign_id == cid)
+        .where(Deal.stage != DealStage.LOST)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return RedirectResponse(url=f"/ui/deals?err=exists", status_code=303)
+
+    deal = Deal(
+        business_id=bid,
+        campaign_id=cid,
+        quote_cents=max(0, quote_cents),
+        notes=(notes or "").strip() or None,
+        stage=DealStage.LEAD,
+    )
+    session.add(deal)
+    session.commit()
+    return RedirectResponse(url="/ui/deals?created=1", status_code=303)
+
+
+@router.post("/deals/{deal_id}/advance", dependencies=[UiAuthDep])
+def deals_advance(
+    deal_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    quote_usd: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    """Move a deal forward one stage. Writes the stage's date stamp."""
+    deal = session.get(Deal, deal_id)
+    if deal is None:
+        raise HTTPException(status_code=404, detail="deal not found")
+    now = datetime.now(UTC)
+    if deal.stage == DealStage.LEAD:
+        deal.stage = DealStage.QUOTED
+        if quote_usd:
+            try:
+                deal.quote_cents = max(0, int(float(quote_usd) * 100))
+            except ValueError:
+                pass
+    elif deal.stage == DealStage.QUOTED:
+        deal.stage = DealStage.AGREED
+        deal.agreement_date = now
+    elif deal.stage == DealStage.AGREED:
+        deal.stage = DealStage.INVOICED
+        deal.invoice_date = now
+    elif deal.stage == DealStage.INVOICED:
+        deal.stage = DealStage.DELIVERED
+        deal.delivered_date = now
+    elif deal.stage == DealStage.DELIVERED:
+        deal.stage = DealStage.NEXT_SALE
+        from datetime import timedelta
+        deal.next_sale_due = now + timedelta(days=90)
+    elif deal.stage == DealStage.NEXT_SALE:
+        # Loop back to QUOTED for the next deal
+        deal.stage = DealStage.QUOTED
+    session.add(deal)
+    session.commit()
+    return RedirectResponse(url="/ui/deals", status_code=303)
+
+
+@router.post("/deals/{deal_id}/lost", dependencies=[UiAuthDep])
+def deals_lost(
+    deal_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    reason: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    deal = session.get(Deal, deal_id)
+    if deal is None:
+        raise HTTPException(status_code=404, detail="deal not found")
+    deal.stage = DealStage.LOST
+    deal.lost_reason = (reason or "").strip() or None
+    session.add(deal)
+    session.commit()
+    return RedirectResponse(url="/ui/deals", status_code=303)
+
+
+@router.post("/deals/{deal_id}/delete", dependencies=[UiAuthDep])
+def deals_delete(
+    deal_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    deal = session.get(Deal, deal_id)
+    if deal is None:
+        raise HTTPException(status_code=404, detail="deal not found")
+    session.delete(deal)
+    session.commit()
+    return RedirectResponse(url="/ui/deals", status_code=303)

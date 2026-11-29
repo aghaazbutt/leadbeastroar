@@ -35,15 +35,6 @@ PRESETS: tuple[PresetOffer, ...] = (
         customer_value_high_cents=120000,
         trade="home_services",
     ),
-    PresetOffer(
-        key="website_rebuild",
-        name="Website rebuild",
-        description="For businesses with a weak or old site.",
-        monthly_fee_cents=29900,
-        customer_value_low_cents=80000,
-        customer_value_high_cents=250000,
-        trade="home_services",
-    ),
 )
 
 
