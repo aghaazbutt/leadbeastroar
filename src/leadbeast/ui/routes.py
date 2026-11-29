@@ -997,16 +997,51 @@ def panic_alert_dismiss(
     return RedirectResponse(url="/ui/panic", status_code=303)
 
 
+def _geocode_address(address: str) -> tuple[float, float, str] | None:
+    """Resolve a free-text address to (lat, lng, resolved_label) via OpenStreetMap
+    Nominatim. Free, no key required. Returns None on failure."""
+    import httpx
+
+    s = get_settings()
+    try:
+        r = httpx.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": address, "format": "json", "limit": 1},
+            headers={"user-agent": s.osm_user_agent},
+            timeout=5.0,
+        )
+        r.raise_for_status()
+        data = r.json() or []
+        if not data:
+            return None
+        hit = data[0]
+        return float(hit["lat"]), float(hit["lon"]), str(hit.get("display_name") or address)
+    except Exception:
+        return None
+
+
 @router.get("/map", response_class=HTMLResponse, dependencies=[UiAuthDep])
 def map_view(
     request: Request,
     session: Annotated[Session, SessDep],
+    address: str | None = None,
     lat: float | None = None,
     lng: float | None = None,
     radius_km: float = 10.0,
     category: str | None = None,
 ) -> HTMLResponse:
     results: list[dict[str, object]] = []
+    resolved_label: str | None = None
+    geocode_failed = False
+
+    # If the operator pasted an address and didn't give lat/lng, resolve it.
+    if address and (lat is None or lng is None):
+        geo = _geocode_address(address)
+        if geo is not None:
+            lat, lng, resolved_label = geo
+        else:
+            geocode_failed = True
+
     searched = lat is not None and lng is not None
     if searched:
         # Haversine distance in km. Earth radius 6371km. Avoids PostGIS dep.
@@ -1065,6 +1100,9 @@ def map_view(
         "map.html",
         {
             "nav_active": "map",
+            "address": address,
+            "resolved_label": resolved_label,
+            "geocode_failed": geocode_failed,
             "lat": lat,
             "lng": lng,
             "radius_km": radius_km,

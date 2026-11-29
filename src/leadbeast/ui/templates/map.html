@@ -6,11 +6,20 @@
 
 <div class="p-6">
   <h1 class="text-2xl font-semibold">Map targeting</h1>
-  <p class="text-sm text-slate-500 mt-1 mb-5">
-    Click the map to drop a pin, or type coordinates. LeadBeast shows the ideal customers
-    already found nearby. Use the <b>Ingest here</b> panel below the map to pull fresh
-    businesses from OpenStreetMap or Google Places into a campaign.
+  <p class="text-sm text-slate-500 mt-1 mb-5 max-w-3xl">
+    Drop a pin or type an address. LeadBeast shows the ideal customers
+    already found nearby, and starts looking in any new area.
   </p>
+
+  {% if geocode_failed %}
+    <div class="panel p-3 mb-4 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
+      Couldn't resolve that address. Try a city + region or paste coordinates below.
+    </div>
+  {% elif resolved_label %}
+    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-xs text-slate-700">
+      Pin: {{ resolved_label }}
+    </div>
+  {% endif %}
 
   {% if request.query_params.get('ingested') %}
     <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
@@ -18,28 +27,36 @@
     </div>
   {% endif %}
 
-  <form method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-end">
-    <div class="col-span-5">
-      <label class="block text-xs text-slate-500 mb-1">Location (lat, lng)</label>
-      <div class="flex gap-2">
-        <input name="lat" step="0.000001" type="number" value="{{ lat if lat is not none else '' }}"
-               placeholder="30.267153"
-               class="w-1/2 border border-slate-300 rounded px-3 py-2 text-sm" required>
-        <input name="lng" step="0.000001" type="number" value="{{ lng if lng is not none else '' }}"
-               placeholder="-97.743057"
-               class="w-1/2 border border-slate-300 rounded px-3 py-2 text-sm" required>
+  <form id="map-form" method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-end">
+    <div class="col-span-6">
+      <label class="block text-xs text-slate-500 mb-1">Address <span class="text-slate-400">(or click/drag the pin on the map)</span></label>
+      <div class="relative">
+        <svg class="absolute left-2.5 top-2.5 w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input name="address" value="{{ address or '' }}"
+               placeholder="220 Main St, Albany, NY"
+               class="w-full border border-slate-300 rounded pl-8 pr-3 py-2 text-sm">
+      </div>
+      <input type="hidden" name="lat" id="lat-field" value="{{ lat if lat is not none else '' }}">
+      <input type="hidden" name="lng" id="lng-field" value="{{ lng if lng is not none else '' }}">
+      <div class="text-[11px] text-slate-400 mt-1" id="pin-coords">
+        {% if lat is not none and lng is not none %}
+          Pin: {{ "%.4f"|format(lat) }}, {{ "%.4f"|format(lng) }}
+        {% else %}
+          No pin dropped yet — click on the map.
+        {% endif %}
       </div>
     </div>
-    <div class="col-span-4">
+    <div class="col-span-3">
       <label class="block text-xs text-slate-500 mb-1">
         Radius <span id="radius-label" class="float-right text-slate-700 font-medium">{{ radius_km }} km</span>
       </label>
       <input name="radius_km" id="radius-slider" type="range" min="1" max="100" step="1"
              value="{{ radius_km|int if radius_km else 10 }}"
-             oninput="document.getElementById('radius-label').textContent = this.value + ' km'"
+             oninput="document.getElementById('radius-label').textContent = this.value + ' km';"
              class="w-full accent-emerald-700">
     </div>
-    <div class="col-span-2">
+    <div class="col-span-3">
       <label class="block text-xs text-slate-500 mb-1">Category</label>
       <select name="category" class="w-full border border-slate-300 rounded px-3 py-2 text-sm">
         <option value="">Any</option>
@@ -48,17 +65,33 @@
         {% endfor %}
       </select>
     </div>
-    <div class="col-span-1">
-      <button class="w-full btn-primary">Find</button>
+    <div class="col-span-12">
+      <button class="btn-primary text-sm">Find matching businesses here</button>
     </div>
   </form>
+
+  <div class="panel relative overflow-hidden mb-6">
+    <div id="map" class="w-full h-[520px]"></div>
+    <div class="absolute top-3 left-3 z-[1000] bg-white/95 backdrop-blur rounded px-3 py-2 text-xs shadow">
+      <div class="font-semibold"><span id="live-radius-label">{{ radius_km }}</span> km radius</div>
+      <div class="text-slate-500" id="live-pin-label">
+        {% if resolved_label %}{{ resolved_label[:70] }}{% if resolved_label|length > 70 %}…{% endif %}
+        {% elif lat is not none %}{{ "%.4f"|format(lat) }}, {{ "%.4f"|format(lng) }}
+        {% else %}Click the map to drop a pin{% endif %}
+      </div>
+    </div>
+    <div class="absolute bottom-3 left-3 z-[1000] bg-white/95 backdrop-blur rounded px-3 py-1.5 text-xs shadow flex gap-3">
+      <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full" style="background:#166534"></span>Class A</span>
+      <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full" style="background:#1e40af"></span>Class B</span>
+      <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full" style="background:#b45309"></span>Class C</span>
+    </div>
+  </div>
 
   {% if searched %}
     {% set class_a_b = results | selectattr('lead_class', 'in', ['A', 'B']) | list | length %}
     <div class="grid grid-cols-12 gap-6">
-      <div class="col-span-8">
-        <div id="map" class="w-full h-96 rounded-lg border mb-4" style="border-color:var(--line)"></div>
-        <div class="grid grid-cols-2 gap-4">
+      <div class="col-span-8 space-y-4">
+        <div class="grid grid-cols-2 gap-4 max-w-md">
           <div class="panel p-4">
             <div class="text-xs text-slate-500">In this circle</div>
             <div class="text-3xl font-semibold">{{ results|length }}</div>
@@ -69,14 +102,13 @@
           </div>
         </div>
       </div>
-
       <div class="col-span-4 space-y-4">
         <div class="panel">
           <div class="flex items-center justify-between px-4 py-3 border-b" style="border-color:var(--line)">
             <h2 class="font-semibold">Matching businesses near this pin</h2>
             <span class="text-xs text-slate-500">Nearest first</span>
           </div>
-          <div>
+          <div class="max-h-[320px] overflow-auto">
             {% for r in results %}
               <div class="px-4 py-2.5 border-b flex items-center justify-between" style="border-color:var(--line)">
                 <div class="min-w-0">
@@ -94,104 +126,149 @@
                 {% endif %}
               </div>
             {% else %}
-              <div class="px-4 py-6 text-center text-slate-400 text-sm">No businesses in this radius.</div>
+              <div class="px-4 py-6 text-center text-slate-400 text-sm">No businesses in this radius yet.</div>
             {% endfor %}
           </div>
         </div>
 
-        <div class="panel p-4 space-y-3">
-          <div class="font-semibold text-sm">Ingest fresh businesses here</div>
-          <form method="post" action="/ui/map/ingest" class="space-y-2">
-            <input type="hidden" name="lat" value="{{ lat }}">
-            <input type="hidden" name="lng" value="{{ lng }}">
-            <input type="hidden" name="radius_km" value="{{ radius_km }}">
-            <select name="campaign_id" required
-                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
-              <option value="">-- select campaign --</option>
-              {% for c in campaigns %}
-                <option value="{{ c.id }}">{{ c.name }}</option>
-              {% endfor %}
-            </select>
-            <select name="source"
-                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
-              <option value="osm">OpenStreetMap (free, broad)</option>
-              <option value="places">Google Places (paid, cleaner)</option>
-            </select>
-            <input name="place_type" type="text" placeholder="Places type: dentist, lawyer… (optional)"
-                   class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
-            <button type="submit" class="w-full btn-primary">Ingest at this pin</button>
+        <div class="panel p-4 space-y-2">
+          <form method="post" action="/ui/dialer/queue" class="block">
+            <input type="hidden" name="limit" value="{{ results|length if results else 20 }}">
+            <button class="w-full btn-primary">Save as campaign area</button>
+          </form>
+          <form method="post" action="/ui/panic/watches" class="block">
+            <input type="hidden" name="name" value="Map {{ category or 'any' }} near {{ lat }},{{ lng }}">
+            {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+            <button class="w-full btn-ghost">Save as Panic Watch</button>
           </form>
         </div>
 
-        {% if results %}
-          <div class="panel p-4 space-y-2">
-            <form method="post" action="/ui/dialer/queue" class="block">
-              <input type="hidden" name="limit" value="{{ results|length }}">
-              <button class="w-full btn-primary">Save as dialer queue</button>
+        <div class="panel p-4 text-sm">
+          <h3 class="font-semibold mb-1">Still searching this area</h3>
+          <p class="text-slate-600 text-xs leading-relaxed">
+            Businesses already found nearby show up right away. A fresh pass
+            is queued for anything LeadBeast hasn't looked at yet in this
+            circle, using free sources first.
+          </p>
+          <details class="mt-3">
+            <summary class="text-xs font-semibold cursor-pointer select-none" style="color:var(--accent)">Ingest at this pin now</summary>
+            <form method="post" action="/ui/map/ingest" class="mt-2 space-y-2">
+              <input type="hidden" name="lat" value="{{ lat }}">
+              <input type="hidden" name="lng" value="{{ lng }}">
+              <input type="hidden" name="radius_km" value="{{ radius_km }}">
+              <select name="campaign_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
+                <option value="">-- select campaign --</option>
+                {% for c in campaigns %}
+                  <option value="{{ c.id }}">{{ c.name }}</option>
+                {% endfor %}
+              </select>
+              <select name="source" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
+                <option value="osm">OpenStreetMap (free, broad)</option>
+                <option value="places">Google Places (paid, cleaner)</option>
+              </select>
+              <input name="place_type" type="text" placeholder="Places type: dentist, lawyer… (optional)"
+                     class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
+              <button type="submit" class="w-full btn-primary text-xs py-1.5">Ingest at this pin</button>
             </form>
-            <form method="post" action="/ui/panic/watches" class="block">
-              <input type="hidden" name="name" value="Map {{ category or 'any' }} near {{ lat }},{{ lng }}">
-              {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
-              <button class="w-full btn-ghost">Save as Panic Watch</button>
-            </form>
-          </div>
-        {% endif %}
+          </details>
+        </div>
       </div>
     </div>
 
-    <script>
-      (function () {
-        const center = [{{ lat }}, {{ lng }}];
-        const radiusMeters = {{ radius_km }} * 1000;
-        const map = L.map('map').setView(center, 10);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; OpenStreetMap contributors',
-        }).addTo(map);
-        L.circle(center, {
-          radius: radiusMeters,
-          color: '#0e6e5a',
-          weight: 1.5,
-          dashArray: '6 6',
-          fillColor: '#0e6e5a',
-          fillOpacity: 0.08,
-        }).addTo(map);
-        const centerMarker = L.marker(center, {draggable: true}).addTo(map).bindPopup('Target pin — drag or click map to move');
-        function updateForm(lat, lng) {
-          document.querySelector('input[name="lat"]').value = lat.toFixed(6);
-          document.querySelector('input[name="lng"]').value = lng.toFixed(6);
-          document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lat"]').forEach(i => i.value = lat.toFixed(6));
-          document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lng"]').forEach(i => i.value = lng.toFixed(6));
-        }
-        centerMarker.on('dragend', e => updateForm(e.target.getLatLng().lat, e.target.getLatLng().lng));
-        map.on('click', e => { centerMarker.setLatLng(e.latlng); updateForm(e.latlng.lat, e.latlng.lng); });
-
-        const results = {{ results | tojson }};
-        const bounds = [center];
-        const colors = { A: '#166534', B: '#1e40af', C: '#92400e', D: '#991b1b' };
-        results.forEach(r => {
-          if (r.latitude != null && r.longitude != null) {
-            L.circleMarker([r.latitude, r.longitude], {
-              radius: 6,
-              color: colors[r.lead_class] || '#64748b',
-              weight: 2,
-              fillColor: colors[r.lead_class] || '#64748b',
-              fillOpacity: 0.7,
-            }).bindPopup(
-              '<b>' + r.name + '</b><br>' +
-              (r.category || '') + (r.city ? ' · ' + r.city : '') + '<br>' +
-              r.distance_km + ' km' + (r.score != null ? ' · ' + r.lead_class + ' ' + r.score : '')
-            ).addTo(map);
-            bounds.push([r.latitude, r.longitude]);
-          }
-        });
-        if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
-      })();
-    </script>
   {% else %}
-    <div class="panel p-6 text-sm text-slate-500">
-      Enter coordinates to start. Tip: pick a city centre (Austin 30.27, −97.74 · Denver 39.74, −104.99 · Portland 45.52, −122.68).
+    <div class="panel p-4 text-sm text-slate-500 max-w-3xl">
+      Click anywhere on the map above to drop a pin, drag the pin to adjust,
+      or type an address.
     </div>
   {% endif %}
+
+  <script>
+    (function () {
+      const hasPin = {{ 'true' if searched else 'false' }};
+      const center = hasPin ? [{{ lat or 0 }}, {{ lng or 0 }}] : [39.8, -98.5];  // USA center fallback
+      const initialZoom = hasPin ? 10 : 4;
+      const radiusMeters = {{ radius_km }} * 1000;
+      const map = L.map('map').setView(center, initialZoom);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(map);
+
+      const pinIcon = L.divIcon({
+        className: '',
+        html: '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;background:#d1322d;transform:rotate(-45deg);border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.4);"></div>',
+        iconSize: [22, 22], iconAnchor: [11, 20],
+      });
+
+      let centerMarker = null;
+      let circle = null;
+
+      function setPin(lat, lng) {
+        if (centerMarker) { centerMarker.setLatLng([lat, lng]); }
+        else {
+          centerMarker = L.marker([lat, lng], {draggable: true, icon: pinIcon}).addTo(map)
+            .bindPopup('Target pin — drag or click map to move');
+          centerMarker.on('dragend', e => setPinAndUpdate(e.target.getLatLng().lat, e.target.getLatLng().lng));
+        }
+        if (circle) { circle.setLatLng([lat, lng]); }
+        else {
+          circle = L.circle([lat, lng], {
+            radius: radiusMeters, color: '#0e6e5a', weight: 1.5, dashArray: '6 6',
+            fillColor: '#0e6e5a', fillOpacity: 0.08,
+          }).addTo(map);
+        }
+      }
+
+      function setPinAndUpdate(lat, lng) {
+        setPin(lat, lng);
+        document.getElementById('lat-field').value = lat.toFixed(6);
+        document.getElementById('lng-field').value = lng.toFixed(6);
+        document.getElementById('pin-coords').textContent =
+          'Pin: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
+        document.getElementById('live-pin-label').textContent =
+          lat.toFixed(4) + ', ' + lng.toFixed(4);
+        document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lat"]')
+          .forEach(i => i.value = lat.toFixed(6));
+        document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lng"]')
+          .forEach(i => i.value = lng.toFixed(6));
+      }
+
+      map.on('click', e => setPinAndUpdate(e.latlng.lat, e.latlng.lng));
+
+      // Radius slider live-updates the circle
+      const slider = document.getElementById('radius-slider');
+      if (slider) {
+        slider.addEventListener('input', () => {
+          const km = parseFloat(slider.value);
+          document.getElementById('live-radius-label').textContent = km;
+          if (circle) circle.setRadius(km * 1000);
+        });
+      }
+
+      if (hasPin) setPin(center[0], center[1]);
+
+      // Existing results
+      const results = {{ results | tojson }};
+      const bounds = hasPin ? [center] : [];
+      const colors = { A: '#166534', B: '#1e40af', C: '#b45309', D: '#64748b' };
+      results.forEach(r => {
+        if (r.latitude != null && r.longitude != null) {
+          L.circleMarker([r.latitude, r.longitude], {
+            radius: 6,
+            color: colors[r.lead_class] || '#64748b',
+            weight: 2,
+            fillColor: colors[r.lead_class] || '#64748b',
+            fillOpacity: 0.85,
+          }).bindPopup(
+            '<b>' + r.name + '</b><br>' +
+            (r.category || '') + (r.city ? ' · ' + r.city : '') + '<br>' +
+            r.distance_km + ' km' + (r.score != null ? ' · ' + r.lead_class + ' ' + r.score : '')
+          ).addTo(map);
+          bounds.push([r.latitude, r.longitude]);
+        }
+      });
+      if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
+    })();
+  </script>
 </div>
 {% endblock %}
