@@ -53,8 +53,22 @@
 
       <div class="panel">
         <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
-          <h2 class="font-semibold">Evidence</h2>
-          <span class="text-xs text-slate-500">Every claim shows its source and age</span>
+          <h2 class="font-semibold">
+            Evidence
+            {% if show_demo %}
+              <span class="ml-2 text-xs text-amber-700">(including seeded demo rows)</span>
+            {% endif %}
+          </h2>
+          <div class="flex items-center gap-3">
+            {% if has_demo_evidence %}
+              {% if show_demo %}
+                <a href="/ui/business/{{ biz.id }}" class="text-xs text-slate-500 hover:underline">Hide demo rows</a>
+              {% else %}
+                <a href="/ui/business/{{ biz.id }}?show_demo=1" class="text-xs text-slate-500 hover:underline">Show demo rows too</a>
+              {% endif %}
+            {% endif %}
+            <span class="text-xs text-slate-500">Every claim shows its source and age</span>
+          </div>
         </div>
         <table class="w-full text-sm">
           <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
@@ -84,7 +98,15 @@
                 <td class="py-2 pr-5 text-slate-500">{{ ev.observed_at.strftime("%Y-%m-%d %H:%M") }}</td>
               </tr>
             {% else %}
-              <tr><td colspan="4" class="py-6 pl-5 text-slate-400">No evidence yet. Run the detect stage.</td></tr>
+              <tr><td colspan="4" class="py-6 pl-5 text-slate-400">
+                No real detector evidence yet.
+                {% if has_demo_evidence %}
+                  Seeded demo rows are hidden — <a href="?show_demo=1" class="underline">show them</a>
+                  or run <code>lb run-pipeline "campaign"</code> to generate real evidence.
+                {% else %}
+                  Run <code>lb run-pipeline "campaign"</code> to run detectors.
+                {% endif %}
+              </td></tr>
             {% endfor %}
           </tbody>
         </table>

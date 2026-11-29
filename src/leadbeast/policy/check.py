@@ -59,7 +59,11 @@ def check(
         reasons.append("do_not_contact flag set on business")
 
     for r in score.reasons:
-        key = (str(r.get("signal")), str(r.get("detector_version") or ""))
+        if isinstance(r, dict):
+            key = (str(r.get("signal")), str(r.get("detector_version") or ""))
+        else:
+            # Legacy: list of strings. Skip precision gate for these.
+            continue
         precision = signal_precisions.get(key)
         if precision is not None and precision < profile.golden_precision_threshold:
             reasons.append(

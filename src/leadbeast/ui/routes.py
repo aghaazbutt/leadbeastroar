@@ -334,14 +334,22 @@ def business_detail(
     if biz is None:
         raise HTTPException(status_code=404, detail="Business not found")
 
-    evidence = list(
+    show_demo = request.query_params.get("show_demo") == "1"
+    ev_q = (
+        select(EvidenceEvent)
+        .where(EvidenceEvent.business_id == business_id)
+        .order_by(EvidenceEvent.observed_at.desc())
+    )
+    if not show_demo:
+        ev_q = ev_q.where(EvidenceEvent.detector_version != "vdemo-0.1")
+    evidence = list(session.execute(ev_q).scalars().all())
+    has_demo_evidence = bool(
         session.execute(
-            select(EvidenceEvent)
+            select(EvidenceEvent.id)
             .where(EvidenceEvent.business_id == business_id)
-            .order_by(EvidenceEvent.observed_at.desc())
-        )
-        .scalars()
-        .all()
+            .where(EvidenceEvent.detector_version == "vdemo-0.1")
+            .limit(1)
+        ).scalar_one_or_none()
     )
     latest_snap = session.execute(
         select(ScoreSnapshot)
@@ -385,6 +393,8 @@ def business_detail(
             "pending_draft": pending_draft,
             "coverage_pct": coverage_pct,
             "conversation_count": conversation_count,
+            "has_demo_evidence": has_demo_evidence,
+            "show_demo": show_demo,
             "nav_active": "opportunities",
         },
     )
@@ -546,6 +556,48 @@ def campaigns_create(
     session.commit()
     return RedirectResponse(
         url=f"/ui/opportunities?campaign={c.id}&created=1", status_code=303
+    )
+
+
+@router.post("/campaigns/{campaign_id}/delete", dependencies=[UiAuthDep])
+def campaigns_delete(
+    campaign_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    """Delete a campaign and every row that references it.
+
+    Businesses themselves are shared and stay; only campaign-scoped
+    drafts, snapshots, evidence, pipeline runs, call tasks, and
+    conversation messages are removed.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    from leadbeast.db.models import PipelineRun
+
+    c = session.get(Campaign, campaign_id)
+    if c is None:
+        return RedirectResponse(url="/ui/campaigns?err=notfound", status_code=303)
+
+    for model in (Draft, ScoreSnapshot, EvidenceEvent, PipelineRun, CallTask, ConversationMessage):
+        session.execute(sql_delete(model).where(model.campaign_id == campaign_id))
+    session.delete(c)
+    session.commit()
+    return RedirectResponse(url="/ui/campaigns?deleted=1", status_code=303)
+
+
+@router.post("/admin/wipe-demo", dependencies=[UiAuthDep])
+def admin_wipe_demo(session: Annotated[Session, SessDep]) -> RedirectResponse:
+    """Delete all seeded demo evidence (detector_version='vdemo-0.1').
+
+    Real detector output (version '0.1.0' and up) is untouched.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    deleted = session.execute(
+        sql_delete(EvidenceEvent).where(EvidenceEvent.detector_version == "vdemo-0.1")
+    ).rowcount or 0
+    session.commit()
+    return RedirectResponse(
+        url=f"/ui/campaigns?wiped_evidence={deleted}", status_code=303
     )
 
 
