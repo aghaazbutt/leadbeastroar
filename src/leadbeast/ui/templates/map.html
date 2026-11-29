@@ -34,6 +34,11 @@
   {% if request.query_params.get('ingested') %}
     <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
       ✓ Ingested <b>{{ request.query_params.get('ingested') }}</b> new businesses into the selected campaign.
+      {% set q = request.query_params.get('queued') %}
+      {% if q and q != '0' %}
+        Detect / score / draft jobs queued for <b>{{ q }}</b> — the worker is running them in the background.
+        Refresh <a class="underline" href="/ui/opportunities">Opportunities</a> in a minute.
+      {% endif %}
     </div>
   {% endif %}
 
