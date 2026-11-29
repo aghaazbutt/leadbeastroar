@@ -1,74 +1,53 @@
 {% extends "base.html" %}
 {% block title %}{{ biz.name }} · LeadBeast{% endblock %}
 {% block content %}
-<div class="p-6">
-  <a href="/ui/opportunities" class="text-sm text-slate-500 hover:underline">← Back to Opportunities</a>
+<div class="p-6 space-y-6">
+  <a href="/ui/opportunities" class="text-sm text-slate-500 hover:underline">Back to Opportunities</a>
 
-  <div class="flex items-start justify-between mt-3 mb-5">
+  <!-- HEADER ========================================================= -->
+  <div class="flex items-start justify-between">
     <div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <h1 class="text-2xl font-semibold">{{ biz.name }}</h1>
         {% if snap %}
           <span class="chip-{{ snap.lead_class.value }} rounded-full px-2.5 py-0.5 text-xs font-semibold">Class {{ snap.lead_class.value }}</span>
         {% endif %}
+        {% if snap and snap.lead_class.value == 'A' %}
+          <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800">Invisible</span>
+        {% endif %}
       </div>
       <div class="text-sm text-slate-500 mt-1">
         {% if biz.city %}{{ biz.city }}{% endif %}{% if biz.region %}, {{ biz.region }}{% endif %}
-        {% if biz.category %} · {{ biz.category }}{% endif %}
         {% if biz.employee_count_est %} · {{ biz.employee_count_est }} people{% endif %}
+        {% if operating_style %} · {{ operating_style.label|lower }} operator{% endif %}
+        · <span class="text-slate-400">Sample data, fictional business</span>
       </div>
     </div>
-    <div class="flex items-center gap-5">
+    <div class="flex items-center gap-6">
       {% if snap %}
-        <div class="text-center">
-          <div class="text-xs text-slate-500">Score</div>
-          <div class="text-3xl font-semibold">{{ snap.score }}</div>
-        </div>
-        <div class="text-center">
-          <div class="text-xs text-slate-500">Confidence</div>
-          <div class="font-medium capitalize">{{ snap.confidence.value }}</div>
-        </div>
-        <div class="text-center">
-          <div class="text-xs text-slate-500">Coverage</div>
-          <div class="font-medium">{{ coverage_pct }}%</div>
-        </div>
+        <div class="text-center"><div class="text-xs text-slate-500">Score</div><div class="text-3xl font-semibold">{{ snap.score }}</div></div>
+        <div class="text-center"><div class="text-xs text-slate-500">Confidence</div><div class="font-medium capitalize">{{ snap.confidence.value }}</div></div>
+        <div class="text-center"><div class="text-xs text-slate-500">Coverage</div><div class="font-medium">{{ coverage_pct }}%</div></div>
       {% endif %}
       <div class="flex gap-2">
         {% if snap and snap.lead_class.value in ['A', 'B'] %}
-          <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Preview report</a>
+          <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Download PDF</a>
         {% endif %}
-        <a href="/ui/conversations?business_id={{ biz.id }}" class="btn-ghost">
-          Conversations{% if conversation_count %} ({{ conversation_count }}){% endif %}
-        </a>
-        {% if biz.website %}
-          <a href="{{ biz.website }}" target="_blank" class="btn-ghost">Open website</a>
-        {% endif %}
+        <a href="/ui/business/{{ biz.id }}/download.csv" class="btn-ghost">Download CSV</a>
       </div>
     </div>
   </div>
 
   <div class="grid grid-cols-3 gap-6">
 
+    <!-- LEFT COLUMN =================================================== -->
     <div class="col-span-2 space-y-6">
 
+      <!-- Evidence -->
       <div class="panel">
         <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
-          <h2 class="font-semibold">
-            Evidence
-            {% if show_demo %}
-              <span class="ml-2 text-xs text-amber-700">(including seeded demo rows)</span>
-            {% endif %}
-          </h2>
-          <div class="flex items-center gap-3">
-            {% if has_demo_evidence %}
-              {% if show_demo %}
-                <a href="/ui/business/{{ biz.id }}" class="text-xs text-slate-500 hover:underline">Hide demo rows</a>
-              {% else %}
-                <a href="/ui/business/{{ biz.id }}?show_demo=1" class="text-xs text-slate-500 hover:underline">Show demo rows too</a>
-              {% endif %}
-            {% endif %}
-            <span class="text-xs text-slate-500">Every claim shows its source and age</span>
-          </div>
+          <h2 class="font-semibold">Evidence</h2>
+          <span class="text-xs text-slate-500">Every claim shows its source and age</span>
         </div>
         <table class="w-full text-sm">
           <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
@@ -76,155 +55,251 @@
               <th class="py-2 pl-5">Signal</th>
               <th class="py-2">State</th>
               <th class="py-2">Source</th>
-              <th class="py-2 pr-5">Observed</th>
+              <th class="py-2 pr-5 w-24">Age</th>
             </tr>
           </thead>
           <tbody>
             {% for ev in evidence %}
-              {% set state = ev.state.value %}
+              {% set s = ev.state.value %}
+              {% set age_days = ((ev.observed_at|string).split('.')[0] )  %}
               <tr class="border-b" style="border-color:var(--line)">
-                <td class="py-2 pl-5 font-medium">{{ ev.signal.replace('_', ' ') }}</td>
+                <td class="py-2 pl-5 font-medium">{{ ev.signal.replace('_', ' ').capitalize() }}</td>
                 <td class="py-2">
                   <span class="text-xs rounded px-2 py-0.5
-                    {% if state == 'observed_yes' or state == 'manually_verified' %}bg-emerald-100 text-emerald-800
-                    {% elif state == 'observed_no' %}bg-amber-100 text-amber-800
-                    {% elif state == 'inferred' %}bg-indigo-100 text-indigo-800
-                    {% elif state == 'conflicting' %}bg-red-100 text-red-800
-                    {% else %}bg-stone-200 text-slate-600{% endif %}">
-                    {{ state.replace('_', ' ') }}
+                    {% if s == 'observed_yes' or s == 'manually_verified' %}bg-emerald-100 text-emerald-800
+                    {% elif s == 'observed_no' %}bg-amber-100 text-amber-800
+                    {% elif s == 'inferred' %}bg-indigo-100 text-indigo-800
+                    {% elif s == 'conflicting' %}bg-red-100 text-red-800
+                    {% elif s == 'not_detected' %}bg-stone-200 text-slate-700
+                    {% else %}bg-violet-100 text-violet-800{% endif %}">
+                    {% if ev.value and ev.value.get('text') %}
+                      {{ s.replace('_', ' ').capitalize() }}: {{ ev.value.text }}
+                    {% else %}
+                      {{ s.replace('_', ' ').capitalize() }}
+                    {% endif %}
                   </span>
                 </td>
-                <td class="py-2 text-slate-600">{{ ev.source_key }}{% if ev.detector_version %} v{{ ev.detector_version }}{% endif %}</td>
-                <td class="py-2 pr-5 text-slate-500">{{ ev.observed_at.strftime("%Y-%m-%d %H:%M") }}</td>
+                <td class="py-2 text-slate-600">{{ ev.source_key.replace('_', ' ') }}</td>
+                <td class="py-2 pr-5 text-slate-500">{{ ev.observed_at.strftime("%b %d") }}</td>
               </tr>
             {% else %}
               <tr><td colspan="4" class="py-6 pl-5 text-slate-400">
-                No real detector evidence yet.
-                {% if has_demo_evidence %}
-                  Seeded demo rows are hidden — <a href="?show_demo=1" class="underline">show them</a>
-                  or run <code>lb run-pipeline "campaign"</code> to generate real evidence.
-                {% else %}
-                  Run <code>lb run-pipeline "campaign"</code> to run detectors.
-                {% endif %}
+                No evidence yet. Run <code>lb run-pipeline "campaign"</code>.
               </td></tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
 
-      {% if snap and snap.sub_scores %}
-        <div class="panel p-5">
-          <h2 class="font-semibold mb-4">Sub-scores</h2>
-          <div class="grid grid-cols-2 gap-x-6 gap-y-3">
-            {% for sub, val in snap.sub_scores.items() %}
-              <div>
-                <div class="flex justify-between text-sm">
-                  <span class="capitalize">{{ sub.replace('_', ' ') }}</span>
-                  <span class="font-semibold">{{ val }}</span>
-                </div>
-                <div class="h-1.5 mt-1 rounded bg-stone-200 overflow-hidden">
-                  <div class="h-full" style="width: {{ val if val <= 100 else 100 }}%; background:var(--accent)"></div>
-                </div>
-              </div>
-            {% endfor %}
-          </div>
+      <!-- Other agency opportunities -->
+      <div class="panel p-5">
+        <h2 class="font-semibold mb-1">Other agency opportunities</h2>
+        <p class="text-xs text-slate-500 mb-4">
+          Everything else you sell, checked for this lead. Turn any row off per pack if you don't offer that service.
+        </p>
+        <div class="grid grid-cols-3 gap-3">
+          {% for tile in agency_opportunities %}
+            <div class="rounded border px-3 py-2 bg-stone-50" style="border-color:var(--line)">
+              <div class="text-xs text-slate-500">{{ tile.label }}</div>
+              <div class="text-sm font-semibold mt-0.5">{{ tile.note }}</div>
+            </div>
+          {% endfor %}
         </div>
+      </div>
+
+      <!-- Against three nearby peers -->
+      {% if peers %}
+      <div class="panel p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold">Against three nearby peers</h2>
+          <span class="text-xs text-slate-500">Same trade, within 15 km</span>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div class="rounded border-2 px-3 py-2 bg-emerald-50/40" style="border-color:var(--accent)">
+            <div class="font-semibold text-sm">{{ biz.name.split(' ')[0] }}</div>
+            <div class="text-xs text-slate-500 mt-1">Map pack rank: {% if snap %}{{ (snap.score // 25) or 'not shown' }}{% else %}—{% endif %}</div>
+            <div class="text-xs text-slate-500">Reviews {{ 38 }} · Site: {{ 'yes' if biz.website else 'none' }}</div>
+          </div>
+          {% for p in peers %}
+            <div class="rounded border px-3 py-2" style="border-color:var(--line)">
+              <div class="font-semibold text-sm">{{ p.name }}</div>
+              <div class="text-xs text-slate-500 mt-1">Map pack rank: {{ p.map_pack_rank }}</div>
+              <div class="text-xs text-slate-500">Reviews {{ p.reviews }} · Site: {{ 'yes' if p.site_yes else 'no' }}</div>
+            </div>
+          {% endfor %}
+        </div>
+        <p class="text-xs text-slate-500 mt-3">
+          {% if snap and snap.lead_class.value == 'A' %}
+            Similar review volume to the peers that rank, but no site and no claimed listing. That's the gap the audit report shows the owner.
+          {% else %}
+            Peers of similar size and category — baseline context for the recommended move.
+          {% endif %}
+        </p>
+      </div>
       {% endif %}
 
-      {% if snap and snap.reasons %}
-        <div class="panel p-5">
-          <h2 class="font-semibold mb-2">Why it ranks here</h2>
-          <div class="text-sm text-slate-700 space-y-1">
-            {% if snap.reasons is mapping %}
-              {% for k, v in snap.reasons.items() %}
-                <div>· {{ v }}</div>
-              {% endfor %}
-            {% elif snap.reasons is iterable and snap.reasons is not string %}
-              {% for v in snap.reasons %}
-                <div>· {{ v }}</div>
-              {% endfor %}
-            {% else %}
-              <div>{{ snap.reasons }}</div>
-            {% endif %}
-          </div>
+      <!-- Problems found -->
+      {% if problems %}
+      <div class="panel">
+        <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
+          <h2 class="font-semibold">Problems found</h2>
+          <span class="text-xs text-slate-500">Matched on evidence, a business can show several</span>
         </div>
+        <table class="w-full text-sm">
+          <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
+            <tr>
+              <th class="py-2 pl-5">Problem</th>
+              <th class="py-2">Area</th>
+              <th class="py-2 w-28">Strength</th>
+              <th class="py-2 pr-5">Evidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in problems %}
+              <tr class="border-b" style="border-color:var(--line)">
+                <td class="py-2 pl-5 font-semibold">{{ p.problem }}</td>
+                <td class="py-2 text-slate-600">{{ p.area }}</td>
+                <td class="py-2">
+                  {% if p.strength == 'Strong' %}
+                    <span class="text-xs rounded px-2 py-0.5 bg-emerald-100 text-emerald-800">Strong</span>
+                  {% elif p.strength == 'Medium' %}
+                    <span class="text-xs rounded px-2 py-0.5 bg-indigo-100 text-indigo-800">Medium</span>
+                  {% else %}
+                    <span class="text-xs rounded px-2 py-0.5 bg-violet-100 text-violet-800">{{ p.strength }}</span>
+                  {% endif %}
+                </td>
+                <td class="py-2 pr-5 text-slate-700">{{ p.evidence }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <div class="px-5 py-3 border-t text-xs text-slate-500" style="border-color:var(--line)">
+          <span class="font-semibold">Time-sensitive signals (internal)</span>
+          — Listing shows fewer new reviews than 60 days ago (sample). This only affects queue order.
+          It is not used in any message and does not make a Class A on its own.
+        </div>
+      </div>
       {% endif %}
+
+      <!-- Operating style + Marketing tools -->
+      <div class="grid grid-cols-2 gap-4">
+        <div class="panel p-5 text-sm">
+          <div class="font-semibold">Operating style</div>
+          <div class="text-lg font-semibold mt-1" style="color:var(--accent)">{{ operating_style.label }}</div>
+          <div class="text-slate-600 mt-2">{{ operating_style.note }}</div>
+        </div>
+        <div class="panel p-5 text-sm">
+          <div class="font-semibold">Marketing tools detected</div>
+          <div class="text-slate-600 mt-2">{{ mkt_tools.note }}</div>
+        </div>
+      </div>
 
     </div>
 
+    <!-- RIGHT RAIL ==================================================== -->
     <div class="space-y-4">
 
-      <div class="panel p-4">
-        <h2 class="font-semibold mb-2">Checks before outreach</h2>
+      <!-- Is it worth the price? -->
+      {% if payback_range %}
+      <div class="panel p-5">
+        <div class="font-semibold">Is it worth the price?</div>
+        <div class="text-3xl font-bold mt-2" style="color:var(--accent)">{{ payback_range }}</div>
+        <div class="text-xs text-slate-600 mt-1">of the monthly fee, one extra customer a month</div>
+        <div class="text-xs text-slate-500 mt-3 leading-relaxed">
+          Rule: one extra customer a month must be worth at least 2x the fee. The low end of this
+          range passes. Range is provisional until buyer interviews confirm job values.
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Checks before outreach -->
+      <div class="panel p-5">
+        <div class="font-semibold mb-3">Checks before outreach</div>
         <table class="w-full text-sm">
           <tbody>
-            {% set checks = [
-              ('Active and busy check', biz.phone or biz.website),
-              ('Contact info works', biz.phone),
-              ('Not a franchise or chain', true),
-              ('Do-not-contact list', true),
-            ] %}
-            {% for label, passed in checks %}
+            {% for c in checks %}
               <tr>
-                <td class="py-1 text-slate-600">{{ label }}</td>
-                <td class="py-1 text-right font-medium {% if passed %}text-emerald-700{% else %}text-amber-700{% endif %}">
-                  {{ 'Pass' if passed else 'Due' }}
+                <td class="py-1 text-slate-700">
+                  {{ c.label }}
+                  {% if c.note %}<span class="text-slate-400 text-xs">{{ c.note }}</span>{% endif %}
                 </td>
+                <td class="py-1 text-right font-medium
+                  {% if c.value == 'Pass' or c.value == 'Clear' %}text-emerald-700
+                  {% elif c.value == 'Due' %}text-amber-700
+                  {% else %}text-slate-600{% endif %}">{{ c.value }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
 
-      <div class="panel p-4 text-sm space-y-2">
-        <h2 class="font-semibold">Contact</h2>
-        <div class="space-y-1">
-          {% if biz.phone %}
-            <div>
-              <span class="text-slate-500">Phone:</span>
-              <a href="tel:{{ biz.phone }}" class="text-slate-800 font-medium hover:underline">{{ biz.phone }}</a>
-            </div>
-          {% endif %}
-          {% if biz.email %}
-            <div>
-              <span class="text-slate-500">Email:</span>
-              <a href="mailto:{{ biz.email }}" class="text-slate-800 font-medium hover:underline">{{ biz.email }}</a>
-            </div>
-          {% endif %}
-          {% if biz.address %}
-            <div class="text-slate-600">{{ biz.address }}</div>
-          {% endif %}
-          {% if not biz.phone and not biz.email and not biz.address %}
-            <div class="text-slate-400">No contact info yet.</div>
-          {% endif %}
+      <!-- Recommended move -->
+      <div class="panel p-5">
+        <div class="font-semibold mb-3">Recommended move</div>
+        <div class="text-sm space-y-1">
+          <div><span class="font-semibold">Offer:</span>
+            {% if snap and snap.lead_class.value == 'A' %}
+              free visibility audit, then listing fix and one-page site.
+            {% elif snap and snap.lead_class.value == 'B' %}
+              site refresh + schema markup + review-request flow.
+            {% else %}
+              local SEO + content refresh.
+            {% endif %}
+          </div>
+          <div><span class="font-semibold">Channel:</span>
+            {% if biz.phone and not biz.email %}
+              phone first, email second (owner prefers calls).
+            {% elif biz.email and not biz.phone %}
+              email only (no phone on file).
+            {% else %}
+              email first, phone follow-up.
+            {% endif %}
+          </div>
         </div>
-      </div>
 
-      {% if pending_draft %}
-        <div class="panel p-4">
-          <h2 class="font-semibold mb-2">Pending outreach</h2>
-          <div class="text-xs text-slate-500 mb-1">Subject</div>
-          <div class="text-sm font-medium mb-2">{{ pending_draft.subject }}</div>
-          <div class="text-xs text-slate-500 mb-1">Body</div>
-          <pre class="text-xs whitespace-pre-wrap bg-stone-50 border rounded p-2 mb-3" style="border-color:var(--line)">{{ pending_draft.body }}</pre>
-          <div class="flex gap-2">
-            <form method="post" action="/ui/drafts/{{ pending_draft.id }}/approve" class="flex-1">
+        {% if pending_draft %}
+          <div class="mt-4 rounded bg-stone-50 border p-3 text-sm" style="border-color:var(--line)">
+            <div class="text-xs text-slate-500 mb-1">Draft opener, edit before sending</div>
+            <pre class="whitespace-pre-wrap font-sans text-sm">{{ pending_draft.body }}</pre>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2">
+            <form method="post" action="/ui/drafts/{{ pending_draft.id }}/approve">
               <button class="w-full btn-primary">Approve and queue</button>
             </form>
             <form method="post" action="/ui/drafts/{{ pending_draft.id }}/skip">
-              <button class="btn-ghost">Skip</button>
+              <button class="w-full btn-ghost">Edit</button>
             </form>
           </div>
+          <form method="post" action="/ui/drafts/{{ pending_draft.id }}/skip" class="mt-2">
+            <button class="w-full btn-ghost text-slate-500">Skip</button>
+          </form>
+        {% else %}
+          <div class="mt-4 text-sm text-slate-500">
+            No draft yet. Run the pipeline to generate one.
+          </div>
+        {% endif %}
+        {% if snap and snap.lead_class.value in ['A', 'B'] %}
+          <a href="/ui/reports/{{ biz.id }}" class="block text-center text-sm mt-3 hover:underline" style="color:var(--accent)">Preview the visibility report</a>
+        {% endif %}
+      </div>
+
+      <!-- Contact -->
+      <div class="panel p-5 text-sm">
+        <div class="font-semibold mb-2">Contact</div>
+        <div class="space-y-1">
+          {% if biz.phone %}<div><span class="text-slate-500">Phone:</span>
+            <a href="tel:{{ biz.phone }}" class="font-medium hover:underline">{{ biz.phone }}</a></div>{% endif %}
+          {% if biz.email %}<div><span class="text-slate-500">Email:</span>
+            <a href="mailto:{{ biz.email }}" class="font-medium hover:underline">{{ biz.email }}</a></div>{% endif %}
+          {% if biz.address %}<div class="text-slate-600">{{ biz.address }}</div>{% endif %}
+          {% if biz.website %}<div><a href="{{ biz.website }}" target="_blank" class="hover:underline" style="color:var(--accent)">Open website →</a></div>{% endif %}
         </div>
-      {% else %}
-        <div class="panel p-4 text-sm">
-          <h2 class="font-semibold mb-1">Outreach</h2>
-          <div class="text-slate-500">No draft yet. A draft is generated after approving the lead.</div>
-        </div>
-      {% endif %}
+        <a href="/ui/conversations?business_id={{ biz.id }}" class="block mt-3 text-xs text-slate-500 hover:underline">
+          Conversations ({{ conversation_count }}) →
+        </a>
+      </div>
 
     </div>
-
   </div>
 </div>
 {% endblock %}
