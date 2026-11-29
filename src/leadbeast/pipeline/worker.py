@@ -11,6 +11,10 @@ from leadbeast.pipeline.app import app
 async def main() -> None:
     configure_logging()
     async with app.open_async():
+        try:
+            await app.schema_manager.apply_schema_async()
+        except Exception:  # noqa: BLE001 — idempotent; swallow if already applied
+            pass
         await app.run_worker_async(queues=None, concurrency=4)
 
 
