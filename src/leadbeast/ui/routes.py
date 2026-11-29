@@ -1067,6 +1067,53 @@ def reports(
     )
 
 
+@router.get("/reports/{business_id}/pdf", dependencies=[UiAuthDep])
+def report_pdf(
+    business_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+):
+    """Render the visibility report as a downloadable PDF (WeasyPrint)."""
+    from fastapi.responses import Response
+
+    biz = session.get(Business, business_id)
+    if biz is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    snap = session.execute(
+        select(ScoreSnapshot)
+        .where(ScoreSnapshot.business_id == business_id)
+        .order_by(ScoreSnapshot.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    evidence = list(
+        session.execute(
+            select(EvidenceEvent)
+            .where(EvidenceEvent.business_id == business_id)
+            .order_by(EvidenceEvent.observed_at.desc())
+        ).scalars()
+    )
+    problems = [e for e in evidence if e.state.value in {"observed_no", "not_detected"}]
+    wins = [e for e in evidence if e.state.value in {"observed_yes", "manually_verified"}]
+
+    # Render the HTML template with the same context, then flow through WeasyPrint.
+    html_body = _TEMPLATES.get_template("report.html").render(
+        {"biz": biz, "snap": snap, "problems": problems, "wins": wins, "nav_active": "reports"}
+    )
+    try:
+        from weasyprint import HTML  # local import; heavy
+    except ImportError:
+        raise HTTPException(
+            status_code=500,
+            detail="PDF rendering requires WeasyPrint. Install system libs (libpango, libcairo).",
+        )
+    pdf_bytes = HTML(string=html_body, base_url=str(_TEMPLATES.directory)).write_pdf()
+    safe_name = "".join(c if c.isalnum() else "-" for c in biz.name)[:60].strip("-") or "report"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-visibility-report.pdf"'},
+    )
+
+
 @router.get("/reports/{business_id}", response_class=HTMLResponse, dependencies=[UiAuthDep])
 def report_preview(
     business_id: uuid.UUID,

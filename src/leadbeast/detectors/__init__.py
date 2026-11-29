@@ -22,6 +22,8 @@ from leadbeast.detectors.https import HttpsPresentDetector
 from leadbeast.detectors.listing_claimed import ListingClaimedDetector
 from leadbeast.detectors.operating_style import OperatingStyleDetector
 from leadbeast.detectors.reachability import WebsiteReachabilityDetector
+from leadbeast.detectors.review_activity import ReviewActivityDetector
+from leadbeast.detectors.vitality import VitalityDetector
 
 ALL_DETECTORS: list[type] = [
     # Offline first — never make a network call, run in ms.
@@ -29,6 +31,8 @@ ALL_DETECTORS: list[type] = [
     ListingClaimedDetector,
     ContactPresentDetector,
     OperatingStyleDetector,
+    ReviewActivityDetector,
+    VitalityDetector,
     # Website probes — only produce a useful observation when a website exists.
     WebsiteReachabilityDetector,
     HttpsPresentDetector,
@@ -43,5 +47,7 @@ __all__ = [
     "HttpsPresentDetector",
     "ListingClaimedDetector",
     "OperatingStyleDetector",
+    "ReviewActivityDetector",
+    "VitalityDetector",
     "WebsiteReachabilityDetector",
 ]

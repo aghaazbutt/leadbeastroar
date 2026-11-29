@@ -153,6 +153,16 @@ def _place_to_record(p: dict[str, object]) -> SourceRecordIn | None:
     types = p.get("types") if isinstance(p.get("types"), list) else []
     category = str(types[0]) if types else None
 
+    # Enriched fields for downstream detectors (review_activity, vitality).
+    rating = p.get("rating") if isinstance(p.get("rating"), (int, float)) else None
+    user_ratings_total = (
+        int(p.get("user_ratings_total")) if isinstance(p.get("user_ratings_total"), (int, float)) else None
+    )
+    business_status = p.get("business_status") if isinstance(p.get("business_status"), str) else None
+    opening_hours = p.get("opening_hours") if isinstance(p.get("opening_hours"), dict) else None
+    price_level = p.get("price_level") if isinstance(p.get("price_level"), int) else None
+    permanently_closed = bool(p.get("permanently_closed")) if "permanently_closed" in p else None
+
     return SourceRecordIn(
         source_key="google_places",
         external_id=place_id,
@@ -168,7 +178,16 @@ def _place_to_record(p: dict[str, object]) -> SourceRecordIn | None:
         longitude=lon,
         category=category,
         employee_count_est=None,
-        raw={"place_id": place_id, "types": types},
+        raw={
+            "place_id": place_id,
+            "types": types,
+            "rating": rating,
+            "user_ratings_total": user_ratings_total,
+            "business_status": business_status,
+            "opening_hours": opening_hours,
+            "price_level": price_level,
+            "permanently_closed": permanently_closed,
+        },
     )
 
 
