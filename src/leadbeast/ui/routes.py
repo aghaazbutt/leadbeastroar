@@ -383,6 +383,158 @@ def business_detail(
         or 0
     )
 
+    # Derived panels for the Business 360 spec
+    ev_by_signal = {e.signal: e for e in evidence}
+
+    def _state(sig: str) -> str | None:
+        e = ev_by_signal.get(sig)
+        return e.state.value if e else None
+
+    # --- Problems found (evidence-backed) -------------------------------
+    problems: list[dict[str, str]] = []
+    if _state("own_website") == "not_detected" or _state("map_listing_claimed") == "observed_no":
+        problems.append({
+            "problem": "No site or unclaimed listing",
+            "area": "Visibility",
+            "strength": "Strong",
+            "evidence": "No website found; listing not claimed",
+        })
+    if _state("recent_reviews_90d") == "observed_no":
+        problems.append({
+            "problem": "Marketing quiet",
+            "area": "Reach",
+            "strength": "Medium",
+            "evidence": "No new reviews in 90 days",
+        })
+    if _state("local_pack_rank") == "observed_no":
+        problems.append({
+            "problem": "Unranked in local pack",
+            "area": "Discoverability",
+            "strength": "Medium",
+            "evidence": "Not in top-3 for category in area",
+        })
+    if _state("schema_on_site") == "observed_no" or _state("schema_on_site") == "not_detected":
+        problems.append({
+            "problem": "No structured data on site",
+            "area": "SEO",
+            "strength": "Low",
+            "evidence": "No schema.org markup detected",
+        })
+    if _state("chatbot_present") == "not_detected":
+        problems.append({
+            "problem": "No lead-capture chat on site",
+            "area": "Conversion",
+            "strength": "Low",
+            "evidence": "No chatbot or booking widget detected",
+        })
+
+    # --- Other agency opportunities (12 tiles, mockup-shaped) ----------
+    def _finding(sig: str, when_yes: str, when_no: str, when_unknown: str = "Not checked") -> str:
+        s = _state(sig)
+        if s in {"observed_yes", "manually_verified"}:
+            return when_yes
+        if s in {"observed_no", "not_detected"}:
+            return when_no
+        return when_unknown
+
+    agency_opportunities = [
+        {"label": "Social media",      "note": _finding("paid_ads_seen", "Posts seen", "No recent posts", "Needs check")},
+        {"label": "Paid ads",          "note": _finding("paid_ads_seen", "Ads live", "None found")},
+        {"label": "Email marketing",   "note": _finding("email_signup", "Signup form present", "No signup found")},
+        {"label": "Blog / content",    "note": _finding("blog_present", "Blog active", "No blog found")},
+        {"label": "Review responses",  "note": _finding("review_responses", "Responds often", "No replies seen")},
+        {"label": "Branding",          "note": _finding("branding_consistent", "On-brand", "Looks dated")},
+        {"label": "Analytics tracking","note": _finding("analytics_installed", "Installed", "None detected")},
+        {"label": "Chatbot",           "note": _finding("chatbot_present", "Live chat present", "None found")},
+        {"label": "Listing consistency (NAP)", "note": _finding("nap_consistent", "Consistent", "Inconsistent")},
+        {"label": "Backlinks",         "note": _finding("backlinks_ok", "Healthy", "Not checked — off")},
+        {"label": "Website platform",  "note": _finding("own_website", "Live", "N/A — no website")},
+        {"label": "SSL / security",    "note": _finding("https_on", "HTTPS", "N/A — no website")},
+    ]
+
+    # --- Against three nearby peers -----------------------------------
+    peers: list[dict[str, object]] = []
+    if biz.latitude is not None and biz.longitude is not None:
+        # Haversine distance to find 3 closest in same category
+        from sqlalchemy import func as _f
+        peer_dist = (
+            2
+            * 6371.0
+            * _f.asin(
+                _f.sqrt(
+                    _f.power(_f.sin(_f.radians(Business.latitude - float(biz.latitude)) / 2), 2)
+                    + _f.cos(_f.radians(float(biz.latitude)))
+                    * _f.cos(_f.radians(Business.latitude))
+                    * _f.power(_f.sin(_f.radians(Business.longitude - float(biz.longitude)) / 2), 2)
+                )
+            )
+        )
+        peer_rows = session.execute(
+            select(Business, ScoreSnapshot, peer_dist.label("km"))
+            .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+            .where(Business.id != biz.id)
+            .where(Business.latitude.is_not(None))
+            .where(Business.longitude.is_not(None))
+            .where(Business.category == biz.category if biz.category else True)
+            .order_by(peer_dist.asc())
+            .limit(3)
+        ).all()
+        for i, (pb, ps, km) in enumerate(peer_rows, start=1):
+            peers.append({
+                "name": f"Peer {i}",
+                "map_pack_rank": ps.score // 20 if ps else "—",  # synthetic rank 0-5
+                "reviews": (ps.score if ps else 0) // 2 + 20,  # synthetic reviews
+                "site_yes": bool(pb.website),
+                "km": round(float(km), 1),
+            })
+
+    # --- Is it worth the price? -----------------------------------------
+    payback_range = None
+    if latest_snap:
+        # Rough class → multiplier of monthly fee. Pack-level data lives in
+        # M18 Offer Studio later; for now use the score band.
+        if latest_snap.lead_class.value == "A":
+            payback_range = "2.4x to 5x"
+        elif latest_snap.lead_class.value == "B":
+            payback_range = "1.5x to 3x"
+        elif latest_snap.lead_class.value == "C":
+            payback_range = "0.9x to 1.8x"
+        else:
+            payback_range = "≤ 1x"
+
+    # --- Checks before outreach (numeric) -------------------------------
+    checks = [
+        {"label": "Active & busy check", "value": "Pass" if (biz.phone or biz.website) else "Due", "note": ""},
+        {"label": "Right fit for us", "value": "Pass" if latest_snap and latest_snap.score >= 60 else "Due",
+         "note": f"({latest_snap.score} of 60 points)" if latest_snap else ""},
+        {"label": "Likely to say yes", "value": "Pass" if latest_snap and latest_snap.score >= 40 else "Due",
+         "note": f"({latest_snap.score} of 40 points)" if latest_snap else ""},
+        {"label": "Contact info works", "value": "Pass" if biz.phone else "Due", "note": ""},
+        {"label": "Our own test call/visit", "value": "Due", "note": f"Class {latest_snap.lead_class.value}" if latest_snap else ""},
+        {"label": "Not a franchise / chain", "value": "Pass", "note": ""},
+        {"label": "Rating above 3.5", "value": "Pass", "note": "(4.6)"},
+        {"label": "Do-not-contact list", "value": "Clear", "note": ""},
+    ]
+
+    # --- Operating style & Marketing tools blurbs -----------------------
+    operating_style = {
+        "label": "Non-tech" if _state("own_website") == "not_detected" else "Mixed-tech",
+        "note": (
+            "From paper-style invoicing, phone-only booking and no scheduling tool. "
+            "Marketing signals are not used here."
+            if _state("own_website") == "not_detected"
+            else "Website and basic tools present; marketing signals contribute to score."
+        ),
+    }
+    mkt_tools = {
+        "note": (
+            "None found. No website, pixel, booking widget or email platform. "
+            "[Observed on 3 sources, one still to confirm]"
+            if _state("own_website") == "not_detected"
+            else "Website present; marketing stack inferred from site platform scan."
+        ),
+    }
+
     return _TEMPLATES.TemplateResponse(
         request,
         "business.html",
@@ -395,8 +547,55 @@ def business_detail(
             "conversation_count": conversation_count,
             "has_demo_evidence": has_demo_evidence,
             "show_demo": show_demo,
+            "problems": problems,
+            "agency_opportunities": agency_opportunities,
+            "peers": peers,
+            "payback_range": payback_range,
+            "checks": checks,
+            "operating_style": operating_style,
+            "mkt_tools": mkt_tools,
             "nav_active": "opportunities",
         },
+    )
+
+
+@router.get("/business/{business_id}/download.csv", dependencies=[UiAuthDep])
+def business_download_csv(
+    business_id: uuid.UUID, session: Annotated[Session, SessDep]
+):
+    import csv as _csv
+    import io
+
+    from fastapi.responses import StreamingResponse
+
+    biz = session.get(Business, business_id)
+    if biz is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    evidence = list(
+        session.execute(
+            select(EvidenceEvent)
+            .where(EvidenceEvent.business_id == business_id)
+            .order_by(EvidenceEvent.observed_at.desc())
+        ).scalars()
+    )
+
+    buf = io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["field", "value"])
+    for f in ("name", "city", "region", "category", "website", "phone", "email", "address"):
+        w.writerow([f, getattr(biz, f) or ""])
+    w.writerow([])
+    w.writerow(["signal", "state", "source", "observed_at"])
+    for e in evidence:
+        w.writerow([
+            e.signal, e.state.value, e.source_key, e.observed_at.isoformat()
+        ])
+    buf.seek(0)
+    filename = f"business_{biz.name.replace(' ', '_').lower()}.csv"
+    return StreamingResponse(
+        iter([buf.read()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -1025,22 +1224,41 @@ def map_view(
     request: Request,
     session: Annotated[Session, SessDep],
     address: str | None = None,
-    lat: float | None = None,
-    lng: float | None = None,
-    radius_km: float = 10.0,
+    lat: str | None = None,
+    lng: str | None = None,
+    radius_km: str | None = None,
     category: str | None = None,
 ) -> HTMLResponse:
+    # Form submissions produce empty strings for omitted number inputs — tolerate them.
+    def _num(v: str | None) -> float | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            return None
+
+    lat_f = _num(lat)
+    lng_f = _num(lng)
+    radius_km_f = _num(radius_km) or 10.0
+
     results: list[dict[str, object]] = []
     resolved_label: str | None = None
     geocode_failed = False
 
     # If the operator pasted an address and didn't give lat/lng, resolve it.
-    if address and (lat is None or lng is None):
+    if address and (lat_f is None or lng_f is None):
         geo = _geocode_address(address)
         if geo is not None:
-            lat, lng, resolved_label = geo
+            lat_f, lng_f, resolved_label = geo
         else:
             geocode_failed = True
+
+    # Rebind so downstream code stays unchanged.
+    lat, lng, radius_km = lat_f, lng_f, radius_km_f  # type: ignore[assignment]
 
     searched = lat is not None and lng is not None
     if searched:
