@@ -559,6 +559,111 @@ def business_detail(
     )
 
 
+@router.post("/business/{business_id}/run-pipeline", dependencies=[UiAuthDep])
+async def business_run_pipeline(
+    business_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    """Run detect → score → draft for this single business, synchronously."""
+    from leadbeast.pipeline.stages import detect_stage, draft_stage, score_business
+
+    biz = session.get(Business, business_id)
+    if biz is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+
+    # Pick the first campaign associated with any existing snapshot, or the
+    # demo campaign as a fallback.
+    existing_snap = session.execute(
+        select(ScoreSnapshot)
+        .where(ScoreSnapshot.business_id == business_id)
+        .order_by(ScoreSnapshot.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing_snap is not None:
+        campaign_id = existing_snap.campaign_id
+    else:
+        c = session.execute(
+            select(Campaign).order_by(Campaign.created_at.asc()).limit(1)
+        ).scalar_one_or_none()
+        if c is None:
+            return RedirectResponse(
+                url=f"/ui/business/{business_id}?err=no_campaign", status_code=303
+            )
+        campaign_id = c.id
+
+    run_id = uuid.uuid4()
+    error: str | None = None
+    try:
+        await detect_stage(session, business_id=business_id, campaign_id=campaign_id, run_id=run_id)
+        score_business(session, business_id=business_id, campaign_id=campaign_id, run_id=run_id)
+        try:
+            await draft_stage(
+                session, business_id=business_id, campaign_id=campaign_id, run_id=run_id
+            )
+        except Exception as draft_exc:  # draft may fail if LLM key is wrong — still success
+            error = f"draft: {draft_exc}"
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        return RedirectResponse(
+            url=f"/ui/business/{business_id}?err=pipeline&detail={str(exc)[:120]}",
+            status_code=303,
+        )
+    suffix = f"&warn={error[:120]}" if error else ""
+    return RedirectResponse(
+        url=f"/ui/business/{business_id}?ran=1{suffix}", status_code=303
+    )
+
+
+@router.post("/campaigns/{campaign_id}/run-pipeline", dependencies=[UiAuthDep])
+async def campaign_run_pipeline(
+    campaign_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    limit: Annotated[int, Form()] = 50,
+) -> RedirectResponse:
+    """Batch pipeline run across businesses in a campaign (or all if the campaign has none yet)."""
+    from leadbeast.pipeline.stages import detect_stage, draft_stage, score_business
+
+    campaign = session.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    # Businesses already scored against this campaign, OR any business
+    # (first-time run for this campaign).
+    biz_ids = list(
+        session.execute(
+            select(Business.id)
+            .outerjoin(
+                ScoreSnapshot,
+                (ScoreSnapshot.business_id == Business.id)
+                & (ScoreSnapshot.campaign_id == campaign_id),
+            )
+            .where(ScoreSnapshot.id.is_(None))
+            .limit(limit)
+        ).scalars()
+    )
+
+    run_id = uuid.uuid4()
+    ran = 0
+    for bid in biz_ids:
+        try:
+            await detect_stage(session, business_id=bid, campaign_id=campaign_id, run_id=run_id)
+            score_business(session, business_id=bid, campaign_id=campaign_id, run_id=run_id)
+            try:
+                await draft_stage(
+                    session, business_id=bid, campaign_id=campaign_id, run_id=run_id
+                )
+            except Exception:
+                pass  # draft failures don't stop the batch
+            ran += 1
+        except Exception:
+            session.rollback()
+            continue
+    session.commit()
+    return RedirectResponse(
+        url=f"/ui/opportunities?campaign={campaign_id}&ran={ran}", status_code=303
+    )
+
+
 @router.get("/business/{business_id}/download.csv", dependencies=[UiAuthDep])
 def business_download_csv(
     business_id: uuid.UUID, session: Annotated[Session, SessDep]

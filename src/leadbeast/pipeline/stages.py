@@ -321,15 +321,38 @@ async def draft_stage(
             f"Offer: {offer}\n"
             "Write an opener that references one specific visibility gap and asks for 10 minutes."
         )
-        body = await model.generate(system=system, prompt=prompt, max_tokens=256)
+        body = await model.generate(system=system, prompt=prompt, max_tokens=512)
         if not body.strip():
             body = f"Hi — quick note from {offer}. Interested in a 10-minute chat?"
 
+        subject = f"A quick visibility note for {biz.name}"
+        # Upsert against the (business, campaign, channel) unique constraint so
+        # re-running the pipeline refreshes the draft instead of 500-ing.
+        existing = session.execute(
+            select(Draft).where(
+                Draft.business_id == business_id,
+                Draft.campaign_id == campaign_id,
+                Draft.channel == "email",
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            # Only refresh if still editable (PENDING/EDITED) — don't clobber a
+            # SENT draft.
+            if existing.status in (DraftStatus.PENDING, DraftStatus.EDITED):
+                existing.subject = subject
+                existing.body = body
+                existing.score_snapshot_id = latest_snap.id if latest_snap else None
+                session.add(existing)
+                session.flush()
+                _finish_stage(session, row)
+                return existing
+            _finish_stage(session, row, error=f"draft already {existing.status.value}")
+            return None
         draft = Draft(
             business_id=business_id,
             campaign_id=campaign_id,
             channel="email",
-            subject=f"A quick visibility note for {biz.name}",
+            subject=subject,
             body=body,
             status=DraftStatus.PENDING,
             score_snapshot_id=latest_snap.id if latest_snap else None,

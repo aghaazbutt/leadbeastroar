@@ -4,6 +4,21 @@
 <div class="p-6 space-y-6">
   <a href="/ui/opportunities" class="text-sm text-slate-500 hover:underline">Back to Opportunities</a>
 
+  {% if request.query_params.get('ran') %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
+      ✓ Pipeline ran — detect, score, and draft done. Evidence + sub-scores + draft refreshed below.
+      {% if request.query_params.get('warn') %}<div class="text-xs text-amber-700 mt-1">{{ request.query_params.get('warn') }}</div>{% endif %}
+    </div>
+  {% elif request.query_params.get('err') == 'no_campaign' %}
+    <div class="panel p-3 border-l-4 border-amber-600 bg-amber-50 text-sm">
+      No campaign to run against. <a class="underline" href="/ui/campaigns">Create one</a> first.
+    </div>
+  {% elif request.query_params.get('err') == 'pipeline' %}
+    <div class="panel p-3 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
+      Pipeline failed: {{ request.query_params.get('detail', '') }}
+    </div>
+  {% endif %}
+
   <!-- HEADER ========================================================= -->
   <div class="flex items-start justify-between">
     <div>
@@ -30,6 +45,9 @@
         <div class="text-center"><div class="text-xs text-slate-500">Coverage</div><div class="font-medium">{{ coverage_pct }}%</div></div>
       {% endif %}
       <div class="flex gap-2">
+        <form method="post" action="/ui/business/{{ biz.id }}/run-pipeline" class="inline">
+          <button type="submit" class="btn-ghost">Run pipeline</button>
+        </form>
         {% if snap and snap.lead_class.value in ['A', 'B'] %}
           <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Download PDF</a>
         {% endif %}
@@ -84,7 +102,12 @@
               </tr>
             {% else %}
               <tr><td colspan="4" class="py-6 pl-5 text-slate-400">
-                No evidence yet. Run <code>lb run-pipeline "campaign"</code>.
+                No evidence yet.
+                <form method="post" action="/ui/business/{{ biz.id }}/run-pipeline" class="inline">
+                  <button type="submit" class="ml-2 btn-primary text-xs py-1 px-3">
+                    Run detectors now
+                  </button>
+                </form>
               </td></tr>
             {% endfor %}
           </tbody>

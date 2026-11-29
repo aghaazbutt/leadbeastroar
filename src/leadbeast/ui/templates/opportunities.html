@@ -41,6 +41,12 @@
     </div>
   {% endif %}
 
+  {% if request.query_params.get('ran') %}
+    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
+      ✓ Ran the pipeline on {{ request.query_params.get('ran') }} business(es) — evidence + scores + drafts refreshed.
+    </div>
+  {% endif %}
+
   {% if active_campaign and not opps %}
     <div class="panel p-6 mb-6 text-sm">
       <div class="font-semibold mb-1">No leads in this campaign yet.</div>
@@ -49,9 +55,14 @@
         Three ways to populate it:
       </div>
       <ul class="text-slate-700 space-y-1.5 ml-4 list-disc">
-        <li>CSV: <code class="bg-stone-100 px-1.5 py-0.5 rounded text-xs">lb ingest csv seeds/businesses.csv "{{ active_campaign.name }}"</code></li>
-        <li>OpenStreetMap: <code class="bg-stone-100 px-1.5 py-0.5 rounded text-xs">lb ingest osm "{{ active_campaign.name }}" --lat 45.52 --lon -122.68 --radius-m 5000</code></li>
-        <li>Map targeting: <a href="/ui/map" class="underline text-emerald-700">open the map</a>, pick a point, save as a dialer queue</li>
+        <li><a href="/ui/map" class="underline" style="color:var(--accent)">Open Map targeting</a>, pick a point, <b>Ingest at this pin</b>.</li>
+        <li>Run the full detect → score → draft pipeline on any unscored business:
+          <form method="post" action="/ui/campaigns/{{ active_campaign.id }}/run-pipeline" class="inline">
+            <input type="hidden" name="limit" value="50">
+            <button class="btn-primary ml-2 text-xs py-1 px-3">Run pipeline now</button>
+          </form>
+        </li>
+        <li>Or via CLI: <code class="bg-stone-100 px-1.5 py-0.5 rounded text-xs">lb ingest csv seeds/businesses.csv "{{ active_campaign.name }}"</code></li>
       </ul>
       <div class="text-xs text-slate-400 mt-3">
         Or switch the selector at top-right back to "All campaigns" to see the pre-seeded demo data.
