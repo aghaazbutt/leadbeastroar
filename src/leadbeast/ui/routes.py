@@ -498,6 +498,7 @@ def sources(request: Request, session: Annotated[Session, SessDep]) -> HTMLRespo
                 "dry_run": settings.dry_run,
                 "cap_per_day": settings.cap_per_day_cents,
                 "cap_per_month": settings.cap_per_month_cents,
+                "google_places_wired": bool(settings.google_places_api_key),
             },
             "nav_active": "sources",
         },

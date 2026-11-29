@@ -114,9 +114,21 @@
         </tr>
         <tr>
           <td class="py-2 pl-5 font-medium">Google Places</td>
-          <td class="py-2"><span class="chip-C rounded px-2 py-0.5 text-xs">Not wired</span></td>
+          <td class="py-2">
+            {% if settings_view.google_places_wired %}
+              <span class="chip-A rounded px-2 py-0.5 text-xs">Live</span>
+            {% else %}
+              <span class="chip-C rounded px-2 py-0.5 text-xs">Not wired</span>
+            {% endif %}
+          </td>
           <td class="py-2 text-slate-600">Paid</td>
-          <td class="py-2 pr-5 text-slate-500">Add API key then enable in .env</td>
+          <td class="py-2 pr-5 text-slate-600">
+            {% if settings_view.google_places_wired %}
+              <code class="text-xs">lb ingest places "Demo" --lat 31.47 --lon 74.41 --radius-m 3000 --type dentist</code>
+            {% else %}
+              Add GOOGLE_PLACES_API_KEY to .env
+            {% endif %}
+          </td>
         </tr>
       </tbody>
     </table>
