@@ -321,7 +321,17 @@ async def draft_stage(
             f"Offer: {offer}\n"
             "Write an opener that references one specific visibility gap and asks for 10 minutes."
         )
-        body = await model.generate(system=system, prompt=prompt, max_tokens=512)
+        try:
+            body = await model.generate(system=system, prompt=prompt, max_tokens=512)
+        except Exception as model_exc:  # noqa: BLE001
+            # Model unreachable or errored — keep the pipeline moving. The operator
+            # can edit the placeholder or swap the provider. Record the reason so
+            # the error is visible on Business 360 instead of crashing the run.
+            body = (
+                f"[Draft auto-fallback — model call failed: {model_exc!s}]\n\n"
+                f"Hi {biz.name}, quick note about {offer}. "
+                "Want me to send you a 10-minute summary of what I found?"
+            )
         if not body.strip():
             body = f"Hi — quick note from {offer}. Interested in a 10-minute chat?"
 
