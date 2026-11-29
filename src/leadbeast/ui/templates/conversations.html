@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Conversations · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6">
+  <h1 class="text-2xl font-semibold">Conversations</h1>
+  <p class="text-sm text-slate-500 mt-1 mb-5">
+    Replies, call notes, and manual notes threaded per business.
+    Inbound email auto-capture ships with the channel adapter.
+  </p>
+
+  <div class="grid grid-cols-3 gap-6">
+
+    <div class="panel overflow-hidden">
+      <div class="px-4 py-3 border-b" style="border-color:var(--line)">
+        <h2 class="font-semibold">Threads</h2>
+      </div>
+      <div>
+        {% for t in threads %}
+          <a href="/ui/conversations?business_id={{ t.id }}"
+             class="block px-4 py-3 border-b hover:bg-stone-50
+                    {% if selected and selected.id|string == t.id %}bg-emerald-50/40{% endif %}"
+             style="border-color:var(--line)">
+            <div class="font-medium truncate">{{ t.name }}</div>
+            <div class="text-xs text-slate-500 flex justify-between mt-0.5">
+              <span>{{ t.city or '' }}</span>
+              <span>{{ t.count }} msg · {{ t.latest.strftime('%m-%d %H:%M') }}</span>
+            </div>
+          </a>
+        {% else %}
+          <div class="px-4 py-10 text-center text-slate-400 text-sm">
+            No threads yet. Open a business and add a note from this page,
+            or wait for an inbound reply when the channel adapter is live.
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="col-span-2 panel">
+      {% if selected %}
+        <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
+          <div>
+            <div class="font-semibold">{{ selected.name }}</div>
+            <div class="text-xs text-slate-500">
+              {{ selected.city or '' }}{% if selected.region %}, {{ selected.region }}{% endif %}
+              {% if selected.category %} · {{ selected.category }}{% endif %}
+              · <a class="hover:underline" href="/ui/business/{{ selected.id }}">Business 360 →</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="px-5 py-4 space-y-3 max-h-[480px] overflow-auto">
+          {% for m in messages %}
+            {% set dir = m.direction.value if m.direction else 'note' %}
+            <div class="flex gap-3 {% if dir == 'outbound' %}justify-end{% endif %}">
+              <div class="max-w-[85%]">
+                <div class="text-xs text-slate-500 mb-1">
+                  {% if dir == 'inbound' %}
+                    <span class="font-semibold text-slate-700">{{ m.sender or 'Unknown' }}</span>
+                    · inbound · {{ m.channel }}
+                  {% elif dir == 'outbound' %}
+                    <span class="font-semibold text-emerald-700">You</span>
+                    · outbound · {{ m.channel }}
+                  {% else %}
+                    <span class="font-semibold text-slate-700">{{ m.sender or 'operator' }}</span>
+                    · note
+                  {% endif %}
+                  · {{ m.created_at.strftime('%Y-%m-%d %H:%M') }}
+                </div>
+                {% if m.subject %}
+                  <div class="text-sm font-medium">{{ m.subject }}</div>
+                {% endif %}
+                <div class="text-sm rounded px-3 py-2
+                     {% if dir == 'outbound' %}bg-emerald-50 text-emerald-900
+                     {% elif dir == 'inbound' %}bg-stone-100 text-slate-800
+                     {% else %}bg-amber-50 text-amber-900{% endif %}">
+                  <pre class="whitespace-pre-wrap font-sans">{{ m.body }}</pre>
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <div class="py-10 text-center text-slate-400 text-sm">
+              No messages yet. Add a note below to start the thread.
+            </div>
+          {% endfor %}
+        </div>
+
+        <form method="post" action="/ui/conversations/{{ selected.id }}/note"
+              class="px-5 py-3 border-t" style="border-color:var(--line)">
+          <textarea name="body" rows="3" required placeholder="Add a note (left a voicemail, replied via email, etc.)…"
+                    class="w-full border border-slate-300 rounded px-3 py-2 text-sm"></textarea>
+          <div class="flex items-center justify-between mt-2">
+            <input name="sender" placeholder="Sender (optional)"
+                   class="text-sm border border-slate-300 rounded px-2 py-1.5 w-56">
+            <button class="btn-primary">Save note</button>
+          </div>
+        </form>
+      {% else %}
+        <div class="py-16 text-center text-slate-400 text-sm">
+          Pick a thread on the left, or open a Business 360 and add a note there to start one.
+        </div>
+      {% endif %}
+    </div>
+
+  </div>
+</div>
+{% endblock %}

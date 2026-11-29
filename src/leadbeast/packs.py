@@ -211,32 +211,25 @@ async def seed_demo_scores(session: Session) -> int:
         ).scalars()
     )
     if not businesses:
-        # Back-fill evidence for already-scored businesses. Two cases:
-        # (a) no evidence at all (older deploys); (b) pathological evidence
-        # from an older auto-detector pass against fake .example URLs where
-        # every row is UNKNOWN/NOT_DETECTED. Wipe case (b) first.
-        state_distribution = {
-            r[0]: r[1]
-            for r in session.execute(
-                select(EvidenceEvent.state, func.count(EvidenceEvent.id))
+        # Back-fill evidence for already-scored businesses. If ANY existing
+        # evidence for this campaign's businesses lacks the demo-0.1 marker,
+        # wipe and let the varied seeder repopulate — simpler and more
+        # reliable than guessing from state distribution.
+        non_demo_count = int(
+            session.execute(
+                select(func.count(EvidenceEvent.id))
                 .join(
                     ScoreSnapshot, ScoreSnapshot.business_id == EvidenceEvent.business_id
                 )
                 .where(ScoreSnapshot.campaign_id == campaign.id)
-                .group_by(EvidenceEvent.state)
-            ).all()
-        }
-        meaningful_states = {
-            EvidenceState.OBSERVED_YES,
-            EvidenceState.OBSERVED_NO,
-            EvidenceState.INFERRED,
-            EvidenceState.CONFLICTING,
-            EvidenceState.MANUALLY_VERIFIED,
-        }
-        if state_distribution and not (
-            meaningful_states & set(state_distribution.keys())
-        ):
-            # Only UNKNOWN / NOT_DETECTED — wipe demo campaign's evidence.
+                .where(
+                    (EvidenceEvent.detector_version != "demo-0.1")
+                    | EvidenceEvent.detector_version.is_(None)
+                )
+            ).scalar_one()
+            or 0
+        )
+        if non_demo_count > 0:
             session.execute(
                 EvidenceEvent.__table__.delete().where(
                     EvidenceEvent.business_id.in_(

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}{{ biz.name }} · Visibility report · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6 max-w-4xl mx-auto">
+  <a href="/ui/reports" class="text-sm text-slate-500 hover:underline">← All reports</a>
+
+  <div class="panel p-8 mt-3">
+    <div class="flex items-start justify-between pb-6 mb-6 border-b" style="border-color:var(--line)">
+      <div>
+        <div class="text-xs text-slate-500 mb-1 tracking-wide uppercase">Visibility diagnostic</div>
+        <h1 class="text-3xl font-semibold">{{ biz.name }}</h1>
+        <div class="text-sm text-slate-500 mt-1">
+          {{ biz.city or '' }}{% if biz.region %}, {{ biz.region }}{% endif %}
+          {% if biz.category %} · {{ biz.category }}{% endif %}
+        </div>
+      </div>
+      {% if snap %}
+        <div class="text-right">
+          <div class="text-xs text-slate-500">Priority</div>
+          <div class="flex items-end gap-2">
+            <div class="text-4xl font-semibold">{{ snap.score }}</div>
+            <span class="chip-{{ snap.lead_class.value }} rounded-full px-2.5 py-0.5 text-xs font-semibold mb-1.5">Class {{ snap.lead_class.value }}</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-0.5">confidence {{ snap.confidence.value }}</div>
+        </div>
+      {% endif %}
+    </div>
+
+    <h2 class="font-semibold mb-3">Problems found</h2>
+    {% if problems %}
+      <ul class="space-y-2 mb-6">
+        {% for p in problems %}
+          <li class="flex items-start gap-3">
+            <span class="w-2 h-2 rounded-full bg-amber-500 mt-2 flex-shrink-0"></span>
+            <div>
+              <div class="font-medium">{{ p.signal.replace('_', ' ')|title }}</div>
+              <div class="text-sm text-slate-600">
+                State: {{ p.state.value.replace('_', ' ') }} · observed via {{ p.source_key }}
+                {% if p.value and p.value.get('text') %} · "{{ p.value.text }}"{% endif %}
+              </div>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-slate-500 mb-6">No clear gaps detected yet — not enough evidence for a visibility report.</p>
+    {% endif %}
+
+    {% if wins %}
+      <h2 class="font-semibold mb-3">What's working</h2>
+      <ul class="space-y-2 mb-6">
+        {% for w in wins %}
+          <li class="flex items-start gap-3">
+            <span class="w-2 h-2 rounded-full bg-emerald-600 mt-2 flex-shrink-0"></span>
+            <div>
+              <div class="font-medium">{{ w.signal.replace('_', ' ')|title }}</div>
+              <div class="text-sm text-slate-600">
+                State: {{ w.state.value.replace('_', ' ') }} · via {{ w.source_key }}
+                {% if w.value and w.value.get('text') %} · "{{ w.value.text }}"{% endif %}
+              </div>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+
+    <h2 class="font-semibold mb-3">Recommended next steps</h2>
+    <ol class="space-y-2 list-decimal list-inside text-slate-700">
+      {% if snap and snap.lead_class.value == 'A' %}
+        <li>Claim or create a Google Business Profile listing</li>
+        <li>Stand up a 1-page site with hours, phone, and a booking CTA</li>
+        <li>Collect the first 20 reviews from existing happy customers</li>
+      {% elif snap and snap.lead_class.value == 'B' %}
+        <li>Refresh the website homepage and add structured data (schema.org)</li>
+        <li>Add a review-request flow after each job</li>
+      {% elif snap and snap.lead_class.value == 'C' %}
+        <li>Pursue local citations and directory submissions</li>
+        <li>Publish service-area landing pages targeting nearby neighbourhoods</li>
+      {% else %}
+        <li>Not a fit — suppress from this pack and re-evaluate next quarter.</li>
+      {% endif %}
+    </ol>
+
+    <div class="mt-8 pt-5 border-t text-xs text-slate-400" style="border-color:var(--line)">
+      Generated from live evidence in the LeadBeast database. Every claim links back to an
+      observation with a source — nothing is invented. Printable with your browser's print dialog.
+    </div>
+  </div>
+
+  <div class="mt-4 flex justify-between">
+    <a href="/ui/business/{{ biz.id }}" class="text-sm text-slate-500 hover:underline">Open Business 360 →</a>
+    <button onclick="window.print()" class="btn-primary text-xs">Print / save as PDF</button>
+  </div>
+</div>
+{% endblock %}

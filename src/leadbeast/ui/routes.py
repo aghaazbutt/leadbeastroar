@@ -36,6 +36,8 @@ from leadbeast.db.models import (
     CallTask,
     CallTaskStatus,
     Campaign,
+    ConversationDirection,
+    ConversationMessage,
     Draft,
     DraftStatus,
     EvidenceEvent,
@@ -261,6 +263,25 @@ def business_detail(
         )
     ).scalar_one_or_none()
 
+    # Coverage %: fraction of signals where we have a non-UNKNOWN observation.
+    coverage_pct = 0
+    if evidence:
+        known = sum(
+            1
+            for e in evidence
+            if e.state.value not in {"unknown"}
+        )
+        coverage_pct = round(100 * known / len(evidence))
+
+    conversation_count = int(
+        session.execute(
+            select(func.count(ConversationMessage.id)).where(
+                ConversationMessage.business_id == business_id
+            )
+        ).scalar_one()
+        or 0
+    )
+
     return _TEMPLATES.TemplateResponse(
         request,
         "business.html",
@@ -269,6 +290,8 @@ def business_detail(
             "evidence": evidence,
             "snap": latest_snap,
             "pending_draft": pending_draft,
+            "coverage_pct": coverage_pct,
+            "conversation_count": conversation_count,
             "nav_active": "opportunities",
         },
     )
@@ -463,6 +486,173 @@ def ui_draft_skip(
     session.add(d)
     session.commit()
     return RedirectResponse(url=f"/ui/business/{biz_id}?skipped=1", status_code=303)
+
+
+# --- Visibility Reports ------------------------------------------------
+
+
+@router.get("/reports", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def reports(
+    request: Request, session: Annotated[Session, SessDep]
+) -> HTMLResponse:
+    rows = session.execute(
+        select(Business, ScoreSnapshot)
+        .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+        .where(ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B]))
+        .order_by(ScoreSnapshot.score.desc().nullslast())
+        .limit(100)
+    ).all()
+
+    items = []
+    for biz, snap in rows:
+        items.append(
+            {
+                "id": str(biz.id),
+                "name": biz.name,
+                "city": biz.city,
+                "category": biz.category,
+                "score": snap.score if snap else None,
+                "lead_class": snap.lead_class.value if snap else None,
+            }
+        )
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "reports.html",
+        {"nav_active": "reports", "items": items},
+    )
+
+
+@router.get("/reports/{business_id}", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def report_preview(
+    business_id: uuid.UUID,
+    request: Request,
+    session: Annotated[Session, SessDep],
+) -> HTMLResponse:
+    biz = session.get(Business, business_id)
+    if biz is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    snap = session.execute(
+        select(ScoreSnapshot)
+        .where(ScoreSnapshot.business_id == business_id)
+        .order_by(ScoreSnapshot.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    evidence = list(
+        session.execute(
+            select(EvidenceEvent)
+            .where(EvidenceEvent.business_id == business_id)
+            .order_by(EvidenceEvent.observed_at.desc())
+        ).scalars()
+    )
+    # "Problems found" is the set of evidence rows where state is observed_no
+    # or not_detected — the gaps the report should call out to the operator.
+    problems = [
+        e
+        for e in evidence
+        if e.state.value in {"observed_no", "not_detected"}
+    ]
+    wins = [
+        e for e in evidence if e.state.value in {"observed_yes", "manually_verified"}
+    ]
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "report.html",
+        {
+            "biz": biz,
+            "snap": snap,
+            "problems": problems,
+            "wins": wins,
+            "nav_active": "reports",
+        },
+    )
+
+
+# --- Conversations -----------------------------------------------------
+
+
+@router.get("/conversations", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def conversations(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    business_id: str | None = None,
+) -> HTMLResponse:
+    # Businesses that have any conversation message, most recent first.
+    threads = list(
+        session.execute(
+            select(
+                Business,
+                func.max(ConversationMessage.created_at).label("latest"),
+                func.count(ConversationMessage.id).label("count"),
+            )
+            .join(ConversationMessage, ConversationMessage.business_id == Business.id)
+            .group_by(Business.id)
+            .order_by(func.max(ConversationMessage.created_at).desc())
+            .limit(50)
+        ).all()
+    )
+
+    selected: Business | None = None
+    messages: list[ConversationMessage] = []
+    if business_id:
+        try:
+            selected = session.get(Business, uuid.UUID(business_id))
+        except (ValueError, TypeError):
+            selected = None
+        if selected is not None:
+            messages = list(
+                session.execute(
+                    select(ConversationMessage)
+                    .where(ConversationMessage.business_id == selected.id)
+                    .order_by(ConversationMessage.created_at.asc())
+                ).scalars()
+            )
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "conversations.html",
+        {
+            "nav_active": "conversations",
+            "threads": [
+                {
+                    "id": str(b.id),
+                    "name": b.name,
+                    "city": b.city,
+                    "latest": latest,
+                    "count": int(count or 0),
+                }
+                for b, latest, count in threads
+            ],
+            "selected": selected,
+            "messages": messages,
+        },
+    )
+
+
+@router.post("/conversations/{business_id}/note", dependencies=[UiAuthDep])
+def conversation_add_note(
+    business_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    body: Annotated[str, Form()],
+    sender: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    if not body or not body.strip():
+        return RedirectResponse(
+            url=f"/ui/conversations?business_id={business_id}", status_code=303
+        )
+    session.add(
+        ConversationMessage(
+            business_id=business_id,
+            direction=ConversationDirection.NOTE,
+            channel="note",
+            body=body.strip(),
+            sender=(sender or "").strip() or "operator",
+        )
+    )
+    session.commit()
+    return RedirectResponse(
+        url=f"/ui/conversations?business_id={business_id}", status_code=303
+    )
 
 
 # --- Minimal stubs for remaining nav items -----------------------------

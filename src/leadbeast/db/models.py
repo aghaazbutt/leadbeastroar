@@ -433,6 +433,34 @@ class PanicAlert(Base):
     )
 
 
+# --- Conversations ------------------------------------------------------
+
+
+class ConversationDirection(str, enum.Enum):
+    INBOUND = "inbound"
+    OUTBOUND = "outbound"
+    NOTE = "note"
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_message"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid7)
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business.id"), nullable=False, index=True
+    )
+    direction: Mapped[ConversationDirection] = mapped_column(
+        Enum(ConversationDirection, name="conversation_direction"), nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="note")
+    subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    sender: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 # --- Dialer -------------------------------------------------------------
 
 

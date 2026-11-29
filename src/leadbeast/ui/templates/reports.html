@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Visibility reports · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6">
+  <h1 class="text-2xl font-semibold">Visibility reports</h1>
+  <p class="text-sm text-slate-500 mt-1 mb-5">
+    One-page diagnostic per lead. Built from the evidence trail — never fabricated.
+    Only Class A and B businesses are shown; others don't yet merit a report.
+  </p>
+
+  <div class="panel">
+    <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
+      <h2 class="font-semibold">Ready to generate</h2>
+      <span class="text-xs text-slate-500">{{ items|length }} candidates</span>
+    </div>
+    <table class="w-full text-sm">
+      <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
+        <tr>
+          <th class="py-2 pl-5">Business</th>
+          <th class="py-2">Class</th>
+          <th class="py-2">Score</th>
+          <th class="py-2 pr-5 text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in items %}
+          <tr class="border-b" style="border-color:var(--line)">
+            <td class="py-2 pl-5">
+              <div class="font-semibold">{{ r.name }}</div>
+              <div class="text-xs text-slate-500">{{ r.city or '' }}{% if r.category %} · {{ r.category }}{% endif %}</div>
+            </td>
+            <td class="py-2">
+              <span class="chip-{{ r.lead_class }} rounded-full px-2.5 py-0.5 text-xs font-semibold">{{ r.lead_class }}</span>
+            </td>
+            <td class="py-2 font-medium">{{ r.score }}</td>
+            <td class="py-2 pr-5 text-right">
+              <a href="/ui/reports/{{ r.id }}" class="text-xs btn-ghost">Preview</a>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="py-10 text-center text-slate-400">
+            No reports yet. Run <code class="text-xs bg-stone-100 px-1.5 py-0.5 rounded">lb ingest</code> + scoring first.
+          </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

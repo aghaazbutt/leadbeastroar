@@ -18,7 +18,7 @@
         {% if biz.employee_count_est %} · {{ biz.employee_count_est }} people{% endif %}
       </div>
     </div>
-    <div class="flex items-center gap-6">
+    <div class="flex items-center gap-5">
       {% if snap %}
         <div class="text-center">
           <div class="text-xs text-slate-500">Score</div>
@@ -26,12 +26,24 @@
         </div>
         <div class="text-center">
           <div class="text-xs text-slate-500">Confidence</div>
-          <div class="font-medium">{{ snap.confidence.value }}</div>
+          <div class="font-medium capitalize">{{ snap.confidence.value }}</div>
+        </div>
+        <div class="text-center">
+          <div class="text-xs text-slate-500">Coverage</div>
+          <div class="font-medium">{{ coverage_pct }}%</div>
         </div>
       {% endif %}
-      {% if biz.website %}
-        <a href="{{ biz.website }}" target="_blank" class="btn-ghost">Open website</a>
-      {% endif %}
+      <div class="flex gap-2">
+        {% if snap and snap.lead_class.value in ['A', 'B'] %}
+          <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Preview report</a>
+        {% endif %}
+        <a href="/ui/conversations?business_id={{ biz.id }}" class="btn-ghost">
+          Conversations{% if conversation_count %} ({{ conversation_count }}){% endif %}
+        </a>
+        {% if biz.website %}
+          <a href="{{ biz.website }}" target="_blank" class="btn-ghost">Open website</a>
+        {% endif %}
+      </div>
     </div>
   </div>
 
