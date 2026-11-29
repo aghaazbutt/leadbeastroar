@@ -948,8 +948,9 @@ def campaigns_create(
     )
     session.add(c)
     session.commit()
+    # Land the operator on the Flow page so they can see the next step.
     return RedirectResponse(
-        url=f"/ui/opportunities?campaign={c.id}&created=1", status_code=303
+        url=f"/ui/flow?campaign={c.id}&created=1", status_code=303
     )
 
 
@@ -2258,6 +2259,205 @@ def customers(
 
 
 # --- M21 MIS Reporting -------------------------------------------------
+
+
+# --- Operator Journey (what-next guide) --------------------------------
+
+
+def _journey_state(
+    session: Session, campaign_id: uuid.UUID | None = None
+) -> dict[str, object]:
+    """Compute per-step status for the operator journey, optionally scoped to
+    one campaign. Returns a dict shaped for the /ui/flow template."""
+    # 1. campaign selected
+    active_campaign: Campaign | None = None
+    if campaign_id is not None:
+        active_campaign = session.get(Campaign, campaign_id)
+
+    campaigns_total = int(
+        session.execute(select(func.count(Campaign.id))).scalar_one() or 0
+    )
+
+    def biz_count(cid: uuid.UUID | None) -> int:
+        if cid is None:
+            return int(session.execute(select(func.count(Business.id))).scalar_one() or 0)
+        return int(
+            session.execute(
+                select(func.count(func.distinct(ScoreSnapshot.business_id)))
+                .where(ScoreSnapshot.campaign_id == cid)
+            ).scalar_one() or 0
+        )
+
+    def scored_count(cid: uuid.UUID | None) -> int:
+        q = select(func.count(ScoreSnapshot.id))
+        if cid is not None:
+            q = q.where(ScoreSnapshot.campaign_id == cid)
+        return int(session.execute(q).scalar_one() or 0)
+
+    def drafts_count(cid: uuid.UUID | None) -> int:
+        q = select(func.count(Draft.id))
+        if cid is not None:
+            q = q.where(Draft.campaign_id == cid)
+        return int(session.execute(q).scalar_one() or 0)
+
+    def approved_count(cid: uuid.UUID | None) -> int:
+        q = select(func.count(Draft.id)).where(
+            Draft.status.in_([DraftStatus.APPROVED, DraftStatus.SENT])
+        )
+        if cid is not None:
+            q = q.where(Draft.campaign_id == cid)
+        return int(session.execute(q).scalar_one() or 0)
+
+    def replies_count() -> int:
+        return int(
+            session.execute(
+                select(func.count(ConversationMessage.id))
+                .where(ConversationMessage.direction == ConversationDirection.INBOUND)
+            ).scalar_one() or 0
+        )
+
+    def deals_count(cid: uuid.UUID | None) -> int:
+        q = select(func.count(Deal.id))
+        if cid is not None:
+            q = q.where(Deal.campaign_id == cid)
+        return int(session.execute(q).scalar_one() or 0)
+
+    def won_count(cid: uuid.UUID | None) -> int:
+        q = select(func.count(Deal.id)).where(
+            Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE])
+        )
+        if cid is not None:
+            q = q.where(Deal.campaign_id == cid)
+        return int(session.execute(q).scalar_one() or 0)
+
+    cid = active_campaign.id if active_campaign else None
+    biz_n = biz_count(cid)
+    scored_n = scored_count(cid)
+    drafts_n = drafts_count(cid)
+    approved_n = approved_count(cid)
+    replies_n = replies_count()
+    deals_n = deals_count(cid)
+    won_n = won_count(cid)
+
+    scope_qs = f"?campaign={active_campaign.id}" if active_campaign else ""
+
+    steps = [
+        {
+            "n": 1, "title": "Create a campaign",
+            "detail": "Pick what you sell and who should buy it.",
+            "done": campaigns_total > 0 or active_campaign is not None,
+            "count": campaigns_total,
+            "cta_label": "New campaign" if campaigns_total == 0 else "Manage campaigns",
+            "cta_href": "/ui/campaigns",
+        },
+        {
+            "n": 2, "title": "Add leads (ingest)",
+            "detail": "Pull businesses from the Map (free OSM), a CSV, or Google Places.",
+            "done": biz_n > 0,
+            "count": biz_n,
+            "cta_label": "Open Map targeting",
+            "cta_href": "/ui/map",
+        },
+        {
+            "n": 3, "title": "Score with the pipeline",
+            "detail": "Run detect + score so every lead gets a class and sub-scores.",
+            "done": scored_n > 0,
+            "count": scored_n,
+            "cta_label": "Open Opportunities" + (" (scoped)" if cid else ""),
+            "cta_href": f"/ui/opportunities{scope_qs}",
+        },
+        {
+            "n": 4, "title": "Review Business 360",
+            "detail": "Open any Class A lead, check the evidence and recommended move.",
+            "done": scored_n > 0,
+            "count": None,
+            "cta_label": "Browse Class A",
+            "cta_href": f"/ui/opportunities?cls=A" + (f"&campaign={cid}" if cid else ""),
+        },
+        {
+            "n": 5, "title": "Approve the opener draft",
+            "detail": "Drafts are generated by the LLM — you decide what gets sent.",
+            "done": approved_n > 0,
+            "count": drafts_n,
+            "cta_label": "Open Approvals",
+            "cta_href": "/ui/approvals",
+        },
+        {
+            "n": 6, "title": "Reach out",
+            "detail": "Phone via Dialer, or email once the channel adapter is wired.",
+            "done": approved_n > 0,
+            "count": approved_n,
+            "cta_label": "Open Dialer",
+            "cta_href": "/ui/dialer",
+        },
+        {
+            "n": 7, "title": "Capture replies",
+            "detail": "Notes and inbound messages per business — the conversation log.",
+            "done": replies_n > 0,
+            "count": replies_n,
+            "cta_label": "Open Conversations",
+            "cta_href": "/ui/conversations",
+        },
+        {
+            "n": 8, "title": "Open a deal and move it through",
+            "detail": "Quote → Agreed → Invoiced → Delivered.",
+            "done": deals_n > 0,
+            "count": deals_n,
+            "cta_label": "Open Deals",
+            "cta_href": f"/ui/deals{scope_qs}",
+        },
+        {
+            "n": 9, "title": "Expand and learn",
+            "detail": "Offer the next pack to delivered customers; read MIS for what's working.",
+            "done": won_n > 0,
+            "count": won_n,
+            "cta_label": "Open Customers",
+            "cta_href": "/ui/customers",
+        },
+    ]
+
+    # Current step = first not-done
+    current = next((s for s in steps if not s["done"]), steps[-1])
+
+    return {
+        "active_campaign": (
+            {"id": str(active_campaign.id), "name": active_campaign.name}
+            if active_campaign
+            else None
+        ),
+        "steps": steps,
+        "current_n": current["n"],
+        "current_label": current["title"],
+        "current_cta_label": current["cta_label"],
+        "current_cta_href": current["cta_href"],
+    }
+
+
+@router.get("/flow", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def flow(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    campaign: str | None = None,
+) -> HTMLResponse:
+    cid: uuid.UUID | None = None
+    if campaign:
+        try:
+            cid = uuid.UUID(campaign)
+        except (ValueError, TypeError):
+            cid = None
+    state = _journey_state(session, cid)
+    all_campaigns = list(
+        session.execute(select(Campaign).order_by(Campaign.created_at.desc())).scalars()
+    )
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "flow.html",
+        {
+            "nav_active": "flow",
+            **state,
+            "campaigns": [{"id": str(c.id), "name": c.name} for c in all_campaigns],
+        },
+    )
 
 
 @router.get("/mis", response_class=HTMLResponse, dependencies=[UiAuthDep])
