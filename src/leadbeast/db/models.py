@@ -87,6 +87,26 @@ class DraftStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+class LaunchStatus(str, enum.Enum):
+    """M17 Launch Lab lifecycle."""
+    PLANNING = "planning"      # defining targets
+    RUNNING = "running"        # actively contacting
+    MEASURED = "measured"      # enough outcomes to compute rates
+    GRADUATED = "graduated"    # proved — scale with these setup values
+    STALLED = "stalled"        # insufficient signal, back to planning
+
+
+class DealStage(str, enum.Enum):
+    """M20 Deal-to-Delivery stages."""
+    LEAD = "lead"              # qualified but not yet pitched
+    QUOTED = "quoted"          # proposal/quote sent
+    AGREED = "agreed"          # verbal/written agreement
+    INVOICED = "invoiced"      # invoice issued
+    DELIVERED = "delivered"    # outcome delivered — this is now a customer
+    NEXT_SALE = "next_sale"    # expansion opportunity open
+    LOST = "lost"              # deal lost at any stage
+
+
 class PanicAlertStatus(str, enum.Enum):
     NEW = "new"
     ACKNOWLEDGED = "acknowledged"
@@ -472,6 +492,82 @@ class ConversationDirection(str, enum.Enum):
     INBOUND = "inbound"
     OUTBOUND = "outbound"
     NOTE = "note"
+
+
+# --- Launch Lab (M17) --------------------------------------------------
+
+
+class Launch(Base):
+    """One campaign in its "prove the offer by hand first" phase."""
+
+    __tablename__ = "launch"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid7)
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("campaign.id"), nullable=False, unique=True
+    )
+    status: Mapped[LaunchStatus] = mapped_column(
+        Enum(LaunchStatus, name="launch_status"),
+        nullable=False,
+        default=LaunchStatus.PLANNING,
+    )
+    target_contacts: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    target_wins: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    measured_rates: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    graduated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    campaign: Mapped[Campaign] = relationship()
+
+
+# --- Deal-to-Delivery (M20) --------------------------------------------
+
+
+class Deal(Base):
+    """One commercial relationship from quote to delivery and expansion."""
+
+    __tablename__ = "deal"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid7)
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business.id"), nullable=False, index=True
+    )
+    campaign_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("campaign.id"), nullable=True, index=True
+    )
+    offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("offer.id"), nullable=True
+    )
+    stage: Mapped[DealStage] = mapped_column(
+        Enum(DealStage, name="deal_stage"),
+        nullable=False,
+        default=DealStage.LEAD,
+        index=True,
+    )
+    quote_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    agreement_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invoice_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_sale_due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lost_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    business: Mapped[Business] = relationship()
+    campaign: Mapped[Campaign | None] = relationship()
 
 
 class ConversationMessage(Base):

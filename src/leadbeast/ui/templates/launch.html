@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}Launch Lab · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6 space-y-6">
+  <div>
+    <h1 class="text-2xl font-semibold">Launch Lab</h1>
+    <p class="text-sm text-slate-500 mt-1 max-w-3xl">
+      Prove the offer by hand first. Pick a target, run a small batch,
+      measure what actually happens. Once measured rates are real, the
+      campaign graduates and its setup values feed the rest of the process.
+    </p>
+  </div>
+
+  {% if request.query_params.get("created") %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
+      ✓ Launch created. Advance it to RUNNING to start measuring.
+    </div>
+  {% elif request.query_params.get("err") == "already" %}
+    <div class="panel p-3 border-l-4 border-amber-600 bg-amber-50 text-sm">
+      That campaign already has a launch. One launch per campaign.
+    </div>
+  {% endif %}
+
+  <!-- Active launches -->
+  <div class="space-y-4">
+    {% for l in launches %}
+      {% set a = l.actuals %}
+      <div class="panel p-5">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-lg font-semibold">{{ l.campaign_name }}</h2>
+              <span class="text-xs rounded px-2 py-0.5 font-medium
+                {% if l.status == 'planning' %}bg-stone-100 text-slate-700
+                {% elif l.status == 'running' %}bg-amber-100 text-amber-800
+                {% elif l.status == 'measured' %}bg-indigo-100 text-indigo-800
+                {% elif l.status == 'graduated' %}bg-emerald-100 text-emerald-800
+                {% else %}bg-red-100 text-red-800{% endif %}">
+                {{ l.status|upper }}
+              </span>
+            </div>
+            <div class="text-xs text-slate-500 mt-1">
+              Target: {{ l.target_contacts }} contacts · {{ l.target_wins }} wins ·
+              updated {{ l.updated_at.strftime('%Y-%m-%d %H:%M') }}
+            </div>
+          </div>
+          <div class="flex gap-2">
+            {% if l.status in ['planning', 'running', 'measured'] %}
+              <form method="post" action="/ui/launch/{{ l.id }}/advance" class="inline">
+                <button class="btn-primary text-xs py-1 px-3">
+                  {% if l.status == 'planning' %}Start running
+                  {% elif l.status == 'running' %}Freeze & measure
+                  {% else %}Graduate{% endif %}
+                </button>
+              </form>
+            {% endif %}
+            {% if l.status in ['running', 'measured'] %}
+              <form method="post" action="/ui/launch/{{ l.id }}/stall" class="inline">
+                <button class="btn-ghost text-xs py-1 px-3">Stall</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/ui/launch/{{ l.id }}/delete" class="inline"
+                  onsubmit="return confirm('Delete this launch?');">
+              <button class="text-xs text-red-600 hover:underline px-2">Delete</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Funnel -->
+        <div class="grid grid-cols-6 gap-3 mb-4">
+          {% set funnel = [
+            ('Class A/B', a.classed, ''),
+            ('Contacted', a.contacted, l.contact_pct ~ '%'),
+            ('Replies', a.replies, (a.reply_rate*100)|round ~ '%'),
+            ('Meetings', a.meetings, (a.meeting_rate*100)|round ~ '%'),
+            ('Wins', a.wins, (a.win_rate*100)|round ~ '%'),
+            ('Win target %', l.win_pct, ''),
+          ] %}
+          {% for label, val, sub in funnel %}
+            <div class="rounded border px-3 py-2" style="border-color:var(--line)">
+              <div class="text-xs text-slate-500">{{ label }}</div>
+              <div class="text-2xl font-semibold">
+                {% if label == 'Win target %' %}{{ val }}%{% else %}{{ val }}{% endif %}
+              </div>
+              {% if sub %}<div class="text-[11px] text-slate-400">{{ sub }}</div>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+
+        <!-- Progress bars -->
+        <div class="space-y-2 max-w-xl">
+          <div>
+            <div class="flex justify-between text-xs mb-0.5">
+              <span>Contacts</span>
+              <span class="text-slate-500">{{ a.contacted }} / {{ l.target_contacts }}</span>
+            </div>
+            <div class="h-1.5 rounded bg-stone-200 overflow-hidden">
+              <div class="h-full" style="width: {{ 100 if l.contact_pct > 100 else l.contact_pct }}%; background:var(--accent)"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5">
+              <span>Wins</span>
+              <span class="text-slate-500">{{ a.wins }} / {{ l.target_wins }}</span>
+            </div>
+            <div class="h-1.5 rounded bg-stone-200 overflow-hidden">
+              <div class="h-full" style="width: {{ 100 if l.win_pct > 100 else l.win_pct }}%; background:#047857"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 flex items-center justify-between text-xs">
+          <a href="/ui/opportunities?campaign={{ l.campaign_id }}" class="hover:underline" style="color:var(--accent)">
+            Open campaign →
+          </a>
+          <a href="/ui/deals?campaign={{ l.campaign_id }}" class="hover:underline" style="color:var(--accent)">
+            Deals →
+          </a>
+        </div>
+      </div>
+    {% else %}
+      <div class="panel p-10 text-center text-slate-400 text-sm">
+        No launches yet. Pick a campaign below to start proving the offer by hand.
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- Unenrolled campaigns -->
+  {% if unenrolled %}
+    <div class="panel p-5">
+      <h2 class="font-semibold mb-3">Start a new Launch Lab run</h2>
+      <form method="post" action="/ui/launch/create" class="grid grid-cols-5 gap-2 items-end">
+        <div class="col-span-2">
+          <label class="block text-xs text-slate-500 mb-1">Campaign</label>
+          <select name="campaign_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+            <option value="">-- pick one --</option>
+            {% for c in unenrolled %}
+              <option value="{{ c.id }}">{{ c.name }} ({{ c.status }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Target contacts</label>
+          <input name="target_contacts" type="number" value="20" min="1"
+                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Target wins</label>
+          <input name="target_wins" type="number" value="3" min="1"
+                 class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+        </div>
+        <button class="btn-primary">Start launch</button>
+      </form>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

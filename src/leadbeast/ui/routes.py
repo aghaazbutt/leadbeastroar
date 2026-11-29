@@ -39,9 +39,13 @@ from leadbeast.db.models import (
     Confidence,
     ConversationDirection,
     ConversationMessage,
+    Deal,
+    DealStage,
     Draft,
     DraftStatus,
     EvidenceEvent,
+    Launch,
+    LaunchStatus,
     LeadClass,
     Pack,
     PanicAlert,
@@ -878,7 +882,7 @@ def campaigns_create(
     session: Annotated[Session, SessDep],
     name: Annotated[str, Form()],
     offer_choice: Annotated[str, Form()],
-    area: Annotated[str, Form()],
+    area: Annotated[str, Form()] = "",
     size_band: Annotated[str, Form()] = "1-25",
     pack_key: Annotated[str, Form()] = "visibility_gap",
     monthly_fee: Annotated[str, Form()] = "",
@@ -1533,13 +1537,23 @@ def _list_active_campaigns(session: Session) -> list[dict[str, str]]:
 @router.post("/map/ingest", dependencies=[UiAuthDep])
 async def map_ingest(
     session: Annotated[Session, SessDep],
-    lat: Annotated[float, Form()],
-    lng: Annotated[float, Form()],
-    radius_km: Annotated[float, Form()],
-    campaign_id: Annotated[str, Form()],
+    lat: Annotated[str, Form()] = "",
+    lng: Annotated[str, Form()] = "",
+    radius_km: Annotated[str, Form()] = "",
+    campaign_id: Annotated[str, Form()] = "",
     source: Annotated[str, Form()] = "osm",
     place_type: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
+    # Form submissions produce "" for empty number inputs; parse instead of 422.
+    def _f(v: str) -> float | None:
+        try:
+            return float(v) if v else None
+        except ValueError:
+            return None
+    lat_f, lng_f, radius_km_f = _f(lat), _f(lng), _f(radius_km)
+    if lat_f is None or lng_f is None or radius_km_f is None or not campaign_id.strip():
+        return RedirectResponse(url="/ui/map?err=missing_fields", status_code=303)
+    lat, lng, radius_km = lat_f, lng_f, radius_km_f  # type: ignore[assignment]
     """Ingest businesses around a pin into a campaign and bounce back to the map."""
     from leadbeast.adapters.source.osm import OsmOverpassAdapter
     from leadbeast.adapters.source.places import GooglePlacesAdapter
@@ -1743,3 +1757,208 @@ def dialer_skip(
     session.add(task)
     session.commit()
     return RedirectResponse(url="/ui/dialer", status_code=303)
+
+
+# --- M17 Launch Lab ----------------------------------------------------
+
+
+def _compute_launch_actuals(
+    session: Session, campaign_id: uuid.UUID
+) -> dict[str, int | float]:
+    """Observe current reality against a campaign's launch targets."""
+    contacted = int(
+        session.execute(
+            select(func.count(Draft.id)).where(
+                Draft.campaign_id == campaign_id,
+                Draft.status.in_(
+                    [DraftStatus.APPROVED, DraftStatus.SENT, DraftStatus.EDITED]
+                ),
+            )
+        ).scalar_one()
+        or 0
+    )
+    replies = int(
+        session.execute(
+            select(func.count(ConversationMessage.id))
+            .join(Business, Business.id == ConversationMessage.business_id)
+            .join(
+                Deal,
+                (Deal.business_id == Business.id) & (Deal.campaign_id == campaign_id),
+                isouter=True,
+            )
+            .where(ConversationMessage.direction == ConversationDirection.INBOUND)
+        ).scalar_one()
+        or 0
+    )
+    meetings = int(
+        session.execute(
+            select(func.count(Deal.id)).where(
+                Deal.campaign_id == campaign_id,
+                Deal.stage.in_([DealStage.QUOTED, DealStage.AGREED, DealStage.INVOICED, DealStage.DELIVERED, DealStage.NEXT_SALE]),
+            )
+        ).scalar_one()
+        or 0
+    )
+    wins = int(
+        session.execute(
+            select(func.count(Deal.id)).where(
+                Deal.campaign_id == campaign_id,
+                Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE]),
+            )
+        ).scalar_one()
+        or 0
+    )
+    classed = int(
+        session.execute(
+            select(func.count(ScoreSnapshot.id)).where(
+                ScoreSnapshot.campaign_id == campaign_id,
+                ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B]),
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    reply_rate = round(replies / contacted, 3) if contacted else 0.0
+    meeting_rate = round(meetings / contacted, 3) if contacted else 0.0
+    win_rate = round(wins / contacted, 3) if contacted else 0.0
+    return {
+        "classed": classed,
+        "contacted": contacted,
+        "replies": replies,
+        "meetings": meetings,
+        "wins": wins,
+        "reply_rate": reply_rate,
+        "meeting_rate": meeting_rate,
+        "win_rate": win_rate,
+    }
+
+
+@router.get("/launch", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def launch_list(
+    request: Request, session: Annotated[Session, SessDep]
+) -> HTMLResponse:
+    rows = list(
+        session.execute(
+            select(Launch, Campaign)
+            .join(Campaign, Campaign.id == Launch.campaign_id)
+            .order_by(Launch.updated_at.desc())
+        ).all()
+    )
+    launches: list[dict[str, object]] = []
+    for launch, campaign in rows:
+        a = _compute_launch_actuals(session, campaign.id)
+        launches.append(
+            {
+                "id": str(launch.id),
+                "campaign_id": str(campaign.id),
+                "campaign_name": campaign.name,
+                "status": launch.status.value,
+                "target_contacts": launch.target_contacts,
+                "target_wins": launch.target_wins,
+                "actuals": a,
+                "contact_pct": round(100 * a["contacted"] / launch.target_contacts) if launch.target_contacts else 0,
+                "win_pct": round(100 * a["wins"] / launch.target_wins) if launch.target_wins else 0,
+                "notes": launch.notes,
+                "updated_at": launch.updated_at,
+            }
+        )
+
+    unenrolled = list(
+        session.execute(
+            select(Campaign)
+            .outerjoin(Launch, Launch.campaign_id == Campaign.id)
+            .where(Launch.id.is_(None))
+            .order_by(Campaign.created_at.desc())
+            .limit(20)
+        ).scalars()
+    )
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "launch.html",
+        {
+            "nav_active": "launch",
+            "launches": launches,
+            "unenrolled": [
+                {"id": str(c.id), "name": c.name, "status": c.status.value}
+                for c in unenrolled
+            ],
+            "statuses": [s.value for s in LaunchStatus],
+        },
+    )
+
+
+@router.post("/launch/create", dependencies=[UiAuthDep])
+def launch_create(
+    session: Annotated[Session, SessDep],
+    campaign_id: Annotated[str, Form()],
+    target_contacts: Annotated[int, Form()] = 20,
+    target_wins: Annotated[int, Form()] = 3,
+) -> RedirectResponse:
+    try:
+        cid = uuid.UUID(campaign_id)
+    except (ValueError, TypeError):
+        return RedirectResponse(url="/ui/launch?err=bad_campaign", status_code=303)
+    existing = session.execute(select(Launch).where(Launch.campaign_id == cid)).scalar_one_or_none()
+    if existing is not None:
+        return RedirectResponse(url="/ui/launch?err=already", status_code=303)
+    launch = Launch(
+        campaign_id=cid,
+        status=LaunchStatus.PLANNING,
+        target_contacts=max(1, target_contacts),
+        target_wins=max(1, target_wins),
+    )
+    session.add(launch)
+    session.commit()
+    return RedirectResponse(url=f"/ui/launch?created={launch.id}", status_code=303)
+
+
+@router.post("/launch/{launch_id}/advance", dependencies=[UiAuthDep])
+def launch_advance(
+    launch_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    """Move a launch to the next lifecycle stage."""
+    launch = session.get(Launch, launch_id)
+    if launch is None:
+        raise HTTPException(status_code=404, detail="launch not found")
+    now = datetime.now(UTC)
+    if launch.status == LaunchStatus.PLANNING:
+        launch.status = LaunchStatus.RUNNING
+        launch.started_at = now
+    elif launch.status == LaunchStatus.RUNNING:
+        # Freeze actuals into measured_rates
+        rates = _compute_launch_actuals(session, launch.campaign_id)
+        launch.measured_rates = rates  # type: ignore[assignment]
+        launch.status = LaunchStatus.MEASURED
+        launch.measured_at = now
+    elif launch.status == LaunchStatus.MEASURED:
+        launch.status = LaunchStatus.GRADUATED
+        launch.graduated_at = now
+    session.add(launch)
+    session.commit()
+    return RedirectResponse(url="/ui/launch", status_code=303)
+
+
+@router.post("/launch/{launch_id}/stall", dependencies=[UiAuthDep])
+def launch_stall(
+    launch_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    launch = session.get(Launch, launch_id)
+    if launch is None:
+        raise HTTPException(status_code=404, detail="launch not found")
+    launch.status = LaunchStatus.STALLED
+    session.add(launch)
+    session.commit()
+    return RedirectResponse(url="/ui/launch", status_code=303)
+
+
+@router.post("/launch/{launch_id}/delete", dependencies=[UiAuthDep])
+def launch_delete(
+    launch_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    launch = session.get(Launch, launch_id)
+    if launch is None:
+        raise HTTPException(status_code=404, detail="launch not found")
+    session.delete(launch)
+    session.commit()
+    return RedirectResponse(url="/ui/launch", status_code=303)
