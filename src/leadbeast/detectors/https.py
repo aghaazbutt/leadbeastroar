@@ -25,11 +25,13 @@ class HttpsPresentDetector:
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
         website = business.get("website")
         if not website or not isinstance(website, str):
+            # No website means no HTTPS. Positive observation, not unknown.
             return [
                 DetectorResult(
                     signal=self.signal,
-                    state=EvidenceState.UNKNOWN,
-                    confidence=Confidence.LOW,
+                    state=EvidenceState.OBSERVED_NO,
+                    value={"reason": "no website"},
+                    confidence=Confidence.HIGH,
                     detector_version=self.version,
                 )
             ]

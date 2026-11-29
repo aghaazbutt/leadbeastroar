@@ -182,6 +182,22 @@ async def detect_stage(
             _finish_stage(session, row, error="business not found")
             return 0
 
+        # Attach any cached SourceRecord payloads so offline detectors can read
+        # Places place_ids, OSM tags, etc. without a network call.
+        from leadbeast.db.models import SourceRecord  # local to avoid cycle
+
+        src_rows = session.execute(
+            select(SourceRecord).where(SourceRecord.business_id == business_id)
+        ).scalars().all()
+        source_records = [
+            {
+                "source_key": sr.source_key,
+                "external_id": sr.external_id,
+                "raw": sr.raw or {},
+            }
+            for sr in src_rows
+        ]
+
         business_blob = {
             "name": biz.name,
             "website": biz.website,
@@ -191,6 +207,8 @@ async def detect_stage(
             "city": biz.city,
             "region": biz.region,
             "country": biz.country,
+            "category": biz.category,
+            "source_records": source_records,
         }
         written = 0
         for DetectorCls in ALL_DETECTORS:

@@ -15,11 +15,21 @@ Rules:
   - "No fixtures, no merge."
 """
 
+from leadbeast.detectors.contact_present import ContactPresentDetector
+from leadbeast.detectors.has_website import HasWebsiteDetector
 from leadbeast.detectors.hours import BusinessHoursDetector
 from leadbeast.detectors.https import HttpsPresentDetector
+from leadbeast.detectors.listing_claimed import ListingClaimedDetector
+from leadbeast.detectors.operating_style import OperatingStyleDetector
 from leadbeast.detectors.reachability import WebsiteReachabilityDetector
 
 ALL_DETECTORS: list[type] = [
+    # Offline first — never make a network call, run in ms.
+    HasWebsiteDetector,
+    ListingClaimedDetector,
+    ContactPresentDetector,
+    OperatingStyleDetector,
+    # Website probes — only produce a useful observation when a website exists.
     WebsiteReachabilityDetector,
     HttpsPresentDetector,
     BusinessHoursDetector,
@@ -28,6 +38,10 @@ ALL_DETECTORS: list[type] = [
 __all__ = [
     "ALL_DETECTORS",
     "BusinessHoursDetector",
+    "ContactPresentDetector",
+    "HasWebsiteDetector",
     "HttpsPresentDetector",
+    "ListingClaimedDetector",
+    "OperatingStyleDetector",
     "WebsiteReachabilityDetector",
 ]

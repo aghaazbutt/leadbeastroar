@@ -24,11 +24,15 @@ class WebsiteReachabilityDetector:
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
         website = business.get("website")
         if not website or not isinstance(website, str):
+            # We ran the detector and found no website in any source. That is a
+            # positive observation, not unknown (the Visibility Gap pack scores
+            # it as evidence of the "Invisible" gap type).
             return [
                 DetectorResult(
                     signal=self.signal,
-                    state=EvidenceState.UNKNOWN,
-                    confidence=Confidence.LOW,
+                    state=EvidenceState.OBSERVED_NO,
+                    value={"reason": "no website in any source record"},
+                    confidence=Confidence.HIGH,
                     detector_version=self.version,
                 )
             ]
