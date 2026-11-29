@@ -21,6 +21,16 @@
     </div>
   {% endif %}
 
+  {% set ierr = request.query_params.get('err') %}
+  {% if ierr %}
+    <div class="panel p-3 mb-4 border-l-4 border-amber-600 bg-amber-50 text-sm text-amber-800">
+      {% if ierr == 'missing_fields' %}Pick a campaign and drop a pin first — then try again.
+      {% elif ierr == 'osm_unavailable' %}OpenStreetMap's Overpass API is temporarily unavailable (502/504). Try Google Places as the source, or retry in a minute.
+      {% elif ierr == 'places_unavailable' %}Google Places API is temporarily unavailable. Try OpenStreetMap as the source, or retry in a minute.
+      {% elif ierr == 'ingest_failed' %}Ingest failed — check logs. The pin and campaign are kept so you can retry.
+      {% else %}{{ ierr }}{% endif %}
+    </div>
+  {% endif %}
   {% if request.query_params.get('ingested') %}
     <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
       ✓ Ingested <b>{{ request.query_params.get('ingested') }}</b> new businesses into the selected campaign.

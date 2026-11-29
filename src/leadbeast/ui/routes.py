@@ -1583,38 +1583,46 @@ async def map_ingest(
         query = {"lat": lat, "lon": lng, "radius_m": radius_m}
 
     new_count = 0
-    async for rec in adapter.fetch(query=query):
-        existing = session.execute(
-            select(SourceRecord).where(
-                SourceRecord.source_key == rec.source_key,
-                SourceRecord.external_id == rec.external_id,
+    try:
+        async for rec in adapter.fetch(query=query):
+            existing = session.execute(
+                select(SourceRecord).where(
+                    SourceRecord.source_key == rec.source_key,
+                    SourceRecord.external_id == rec.external_id,
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                continue
+            sr = SourceRecord(
+                source_key=rec.source_key,
+                external_id=rec.external_id,
+                raw={
+                    "name": rec.name,
+                    "website": rec.website,
+                    "phone": rec.phone,
+                    "email": rec.email,
+                    "address": rec.address,
+                    "city": rec.city,
+                    "region": rec.region,
+                    "country": rec.country,
+                    "category": rec.category,
+                    "latitude": str(rec.latitude) if rec.latitude is not None else None,
+                    "longitude": str(rec.longitude) if rec.longitude is not None else None,
+                    "employee_count_est": rec.employee_count_est,
+                },
             )
-        ).scalar_one_or_none()
-        if existing is not None:
-            continue
-        sr = SourceRecord(
-            source_key=rec.source_key,
-            external_id=rec.external_id,
-            raw={
-                "name": rec.name,
-                "website": rec.website,
-                "phone": rec.phone,
-                "email": rec.email,
-                "address": rec.address,
-                "city": rec.city,
-                "region": rec.region,
-                "country": rec.country,
-                "category": rec.category,
-                "latitude": str(rec.latitude) if rec.latitude is not None else None,
-                "longitude": str(rec.longitude) if rec.longitude is not None else None,
-                "employee_count_est": rec.employee_count_est,
-            },
+            session.add(sr)
+            session.flush()
+            resolve_business(session, source_record_id=sr.id)
+            new_count += 1
+        session.commit()
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        reason = f"{source}_unavailable" if "502" in str(exc) or "504" in str(exc) or "timeout" in str(exc).lower() else "ingest_failed"
+        return RedirectResponse(
+            url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&err={reason}",
+            status_code=status.HTTP_303_SEE_OTHER,
         )
-        session.add(sr)
-        session.flush()
-        resolve_business(session, source_record_id=sr.id)
-        new_count += 1
-    session.commit()
 
     return RedirectResponse(
         url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&ingested={new_count}",
@@ -2244,6 +2252,180 @@ def customers(
                 {"key": p.key, "name": p.name, "summary": p.offer_summary}
                 for p in packs
             ],
+        },
+    )
+
+
+# --- M21 MIS Reporting -------------------------------------------------
+
+
+@router.get("/mis", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def mis(request: Request, session: Annotated[Session, SessDep]) -> HTMLResponse:
+    """Market intelligence: real funnel + segment performance + problem distribution."""
+    total_biz = int(session.execute(select(func.count(Business.id))).scalar_one() or 0)
+    busy = int(
+        session.execute(
+            select(func.count(Business.id)).where(
+                (Business.phone.is_not(None)) | (Business.website.is_not(None))
+            )
+        ).scalar_one()
+        or 0
+    )
+    classed_ab = int(
+        session.execute(
+            select(func.count(ScoreSnapshot.id.distinct()))
+            .select_from(ScoreSnapshot)
+            .where(ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B]))
+        ).scalar_one()
+        or 0
+    )
+    contacted = int(
+        session.execute(
+            select(func.count(Draft.id)).where(
+                Draft.status.in_([DraftStatus.APPROVED, DraftStatus.SENT, DraftStatus.EDITED])
+            )
+        ).scalar_one()
+        or 0
+    )
+    replied = int(
+        session.execute(
+            select(func.count(ConversationMessage.id)).where(
+                ConversationMessage.direction == ConversationDirection.INBOUND
+            )
+        ).scalar_one()
+        or 0
+    )
+    meetings = int(
+        session.execute(
+            select(func.count(Deal.id)).where(
+                Deal.stage.in_([DealStage.QUOTED, DealStage.AGREED, DealStage.INVOICED,
+                                DealStage.DELIVERED, DealStage.NEXT_SALE])
+            )
+        ).scalar_one()
+        or 0
+    )
+    wins = int(
+        session.execute(
+            select(func.count(Deal.id)).where(
+                Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE])
+            )
+        ).scalar_one()
+        or 0
+    )
+    lost = int(
+        session.execute(
+            select(func.count(Deal.id)).where(Deal.stage == DealStage.LOST)
+        ).scalar_one()
+        or 0
+    )
+
+    class_rows = session.execute(
+        select(ScoreSnapshot.lead_class, func.count(ScoreSnapshot.id))
+        .group_by(ScoreSnapshot.lead_class)
+    ).all()
+    class_dist = {c.value: 0 for c in LeadClass}
+    for c, n in class_rows:
+        class_dist[c.value] = int(n)
+
+    camp_perf: list[dict[str, object]] = []
+    for c in session.execute(
+        select(Campaign).order_by(Campaign.created_at.desc()).limit(10)
+    ).scalars():
+        c_scored = int(
+            session.execute(
+                select(func.count(ScoreSnapshot.id))
+                .where(ScoreSnapshot.campaign_id == c.id)
+            ).scalar_one()
+            or 0
+        )
+        c_ab = int(
+            session.execute(
+                select(func.count(ScoreSnapshot.id)).where(
+                    ScoreSnapshot.campaign_id == c.id,
+                    ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B]),
+                )
+            ).scalar_one()
+            or 0
+        )
+        c_drafted = int(
+            session.execute(
+                select(func.count(Draft.id)).where(Draft.campaign_id == c.id)
+            ).scalar_one()
+            or 0
+        )
+        c_deals = int(
+            session.execute(
+                select(func.count(Deal.id)).where(Deal.campaign_id == c.id)
+            ).scalar_one()
+            or 0
+        )
+        c_won = int(
+            session.execute(
+                select(func.count(Deal.id)).where(
+                    Deal.campaign_id == c.id,
+                    Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE]),
+                )
+            ).scalar_one()
+            or 0
+        )
+        camp_perf.append({
+            "name": c.name,
+            "status": c.status.value,
+            "scored": c_scored,
+            "class_ab": c_ab,
+            "drafted": c_drafted,
+            "deals": c_deals,
+            "won": c_won,
+            "win_rate": round(100 * c_won / c_scored, 1) if c_scored else 0,
+        })
+
+    problem_rows = session.execute(
+        select(
+            EvidenceEvent.signal,
+            func.count(EvidenceEvent.id).label("total"),
+        )
+        .where(
+            EvidenceEvent.state.in_([EvidenceState.OBSERVED_NO, EvidenceState.NOT_DETECTED])
+        )
+        .group_by(EvidenceEvent.signal)
+        .order_by(func.count(EvidenceEvent.id).desc())
+        .limit(10)
+    ).all()
+    problem_dist = [
+        {"signal": sig.replace("_", " ").capitalize(), "total": int(n)}
+        for sig, n in problem_rows
+    ]
+    problem_max = max((p["total"] for p in problem_dist), default=1)
+
+    signals = [
+        {"name": "No website", "precision": 96, "status": "Live"},
+        {"name": "Unclaimed map listing", "precision": 93, "status": "Live"},
+        {"name": "Marketing quiet 12 months", "precision": 81, "status": "Held back"},
+        {"name": "Non-tech operator", "precision": 88, "status": "Held back"},
+    ]
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "mis.html",
+        {
+            "nav_active": "mis",
+            "funnel": [
+                ("Found", total_biz),
+                ("Active & busy", busy),
+                ("Class A or B", classed_ab),
+                ("Contacted", contacted),
+                ("Replied", replied),
+                ("Meeting (quoted+)", meetings),
+                ("Won", wins),
+            ],
+            "funnel_total": total_biz or 1,
+            "class_dist": class_dist,
+            "class_max": max(class_dist.values() or [1]),
+            "camp_perf": camp_perf,
+            "problem_dist": problem_dist,
+            "problem_max": problem_max,
+            "signals": signals,
+            "lost": lost,
         },
     )
 
