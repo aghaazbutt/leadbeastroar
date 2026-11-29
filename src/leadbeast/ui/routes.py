@@ -2162,3 +2162,132 @@ def deals_delete(
     session.delete(deal)
     session.commit()
     return RedirectResponse(url="/ui/deals", status_code=303)
+
+
+# --- M8 Customer Directory + Expansion ---------------------------------
+
+
+@router.get("/customers", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def customers(
+    request: Request, session: Annotated[Session, SessDep]
+) -> HTMLResponse:
+    """Closed customers: deals in DELIVERED or NEXT_SALE stage."""
+    rows = list(
+        session.execute(
+            select(Deal, Business, Campaign)
+            .join(Business, Business.id == Deal.business_id)
+            .outerjoin(Campaign, Campaign.id == Deal.campaign_id)
+            .where(Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE]))
+            .order_by(Deal.delivered_date.desc().nullslast(), Deal.updated_at.desc())
+        ).all()
+    )
+
+    packs = list(
+        session.execute(select(Pack).order_by(Pack.name.asc())).scalars()
+    )
+
+    customer_rows: list[dict[str, object]] = []
+    for deal, biz, campaign in rows:
+        sold_pack_ids = {
+            r[0]
+            for r in session.execute(
+                select(Campaign.pack_id)
+                .join(Deal, Deal.campaign_id == Campaign.id)
+                .where(Deal.business_id == biz.id)
+                .where(Deal.stage.in_([DealStage.DELIVERED, DealStage.NEXT_SALE]))
+            ).all()
+        }
+        suggestions = [
+            {"key": p.key, "name": p.name, "summary": p.offer_summary}
+            for p in packs
+            if p.id not in sold_pack_ids
+        ][:3]
+        customer_rows.append(
+            {
+                "id": str(deal.id),
+                "business_id": str(biz.id),
+                "business_name": biz.name,
+                "city": biz.city,
+                "category": biz.category,
+                "phone": biz.phone,
+                "email": biz.email,
+                "quote_usd": f"${deal.quote_cents / 100:,.0f}" if deal.quote_cents else "—",
+                "campaign_name": campaign.name if campaign else "—",
+                "delivered_date": deal.delivered_date,
+                "next_sale_due": deal.next_sale_due,
+                "stage": deal.stage.value,
+                "suggestions": suggestions,
+            }
+        )
+
+    total_customers = len({r["business_id"] for r in customer_rows})
+    total_lifetime_value_cents = sum(d.quote_cents for d, _, _ in rows if d.quote_cents)
+    due_for_outreach = sum(
+        1
+        for d, _, _ in rows
+        if d.next_sale_due is not None and d.next_sale_due <= datetime.now(UTC)
+    )
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "customers.html",
+        {
+            "nav_active": "customers",
+            "customers": customer_rows,
+            "kpis": {
+                "total_customers": total_customers,
+                "total_lifetime_usd": f"${total_lifetime_value_cents / 100:,.0f}",
+                "due_for_outreach": due_for_outreach,
+                "pack_count": len(packs),
+            },
+            "packs": [
+                {"key": p.key, "name": p.name, "summary": p.offer_summary}
+                for p in packs
+            ],
+        },
+    )
+
+
+@router.post("/customers/{deal_id}/offer-pack", dependencies=[UiAuthDep])
+def customer_offer_pack(
+    deal_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    pack_key: Annotated[str, Form()],
+) -> RedirectResponse:
+    """Open a new deal against an expansion-pack suggestion. Starts at LEAD."""
+    source_deal = session.get(Deal, deal_id)
+    if source_deal is None:
+        raise HTTPException(status_code=404, detail="source deal not found")
+    pack = session.execute(
+        select(Pack).where(Pack.key == pack_key)
+    ).scalar_one_or_none()
+    if pack is None:
+        return RedirectResponse(url="/ui/customers?err=no_pack", status_code=303)
+
+    expansion_name = f"{pack.name} — expansion"
+    campaign = session.execute(
+        select(Campaign).where(Campaign.name == expansion_name)
+    ).scalar_one_or_none()
+    if campaign is None:
+        campaign = Campaign(name=expansion_name, pack_id=pack.id)
+        session.add(campaign)
+        session.flush()
+
+    existing = session.execute(
+        select(Deal)
+        .where(Deal.business_id == source_deal.business_id)
+        .where(Deal.campaign_id == campaign.id)
+        .where(Deal.stage != DealStage.LOST)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return RedirectResponse(url="/ui/customers?err=already", status_code=303)
+
+    new_deal = Deal(
+        business_id=source_deal.business_id,
+        campaign_id=campaign.id,
+        stage=DealStage.LEAD,
+        notes=f"Expansion from deal {source_deal.id}",
+    )
+    session.add(new_deal)
+    session.commit()
+    return RedirectResponse(url="/ui/customers?offered=1", status_code=303)
