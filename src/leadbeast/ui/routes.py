@@ -36,6 +36,7 @@ from leadbeast.db.models import (
     CallTask,
     CallTaskStatus,
     Campaign,
+    Confidence,
     ConversationDirection,
     ConversationMessage,
     Draft,
@@ -149,7 +150,10 @@ def opportunities(
         # Only businesses that have been scored against this campaign.
         stmt = stmt.where(ScoreSnapshot.campaign_id == active_campaign.id)
     valid = {"A", "B", "C", "D"}
-    if cls and cls.upper() in valid:
+    # "REVIEW" is a pseudo-filter: low-confidence snapshots that need a human eye.
+    if cls and cls.upper() == "REVIEW":
+        stmt = stmt.where(ScoreSnapshot.confidence == Confidence.LOW)
+    elif cls and cls.upper() in valid:
         stmt = stmt.where(ScoreSnapshot.lead_class == LeadClass(cls.upper()))
 
     rows = session.execute(stmt).all()
@@ -164,6 +168,15 @@ def opportunities(
     total_found = int(
         session.execute(select(func.count(Business.id))).scalar_one() or 0
     )
+    # "Passed Active & Busy" ~= has phone or website (proxy for reachable).
+    passed_busy = int(
+        session.execute(
+            select(func.count(Business.id)).where(
+                (Business.phone.is_not(None)) | (Business.website.is_not(None))
+            )
+        ).scalar_one()
+        or 0
+    )
     scored = int(
         session.execute(
             select(func.count(func.distinct(ScoreSnapshot.business_id)))
@@ -174,6 +187,17 @@ def opportunities(
         session.execute(
             select(func.count(ScoreSnapshot.id)).where(
                 ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B])
+            )
+        ).scalar_one()
+        or 0
+    )
+    from datetime import timedelta
+    week_ago = datetime.now(UTC) - timedelta(days=7)
+    replies_7d = int(
+        session.execute(
+            select(func.count(ConversationMessage.id)).where(
+                ConversationMessage.direction == ConversationDirection.INBOUND,
+                ConversationMessage.created_at >= week_ago,
             )
         ).scalar_one()
         or 0
@@ -205,12 +229,18 @@ def opportunities(
         "opportunities.html",
         {
             "opps": opps,
-            "active_class": cls.upper() if cls and cls.upper() in valid else "ALL",
+            "active_class": (
+                cls.upper()
+                if cls and cls.upper() in valid | {"REVIEW"}
+                else "ALL"
+            ),
             "kpis": {
                 "found": total_found,
+                "passed_busy": passed_busy,
                 "scored": scored,
                 "class_ab": class_ab,
                 "pending": pending_count,
+                "replies_7d": replies_7d,
             },
             "highlight": highlight,
             "pending_count": pending_count,
@@ -225,6 +255,69 @@ def opportunities(
             ),
             "nav_active": "opportunities",
         },
+    )
+
+
+@router.get("/opportunities/export.csv", dependencies=[UiAuthDep])
+def opportunities_csv(
+    session: Annotated[Session, SessDep],
+    cls: str | None = None,
+    campaign: str | None = None,
+):
+    """Download current Opportunities as CSV. Honours cls + campaign filters."""
+    import csv as _csv
+    import io
+
+    from fastapi.responses import StreamingResponse
+
+    stmt = (
+        select(Business, ScoreSnapshot)
+        .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+        .order_by(ScoreSnapshot.score.desc().nullslast(), Business.created_at.desc())
+    )
+    if campaign:
+        try:
+            cid = uuid.UUID(campaign)
+            stmt = stmt.where(ScoreSnapshot.campaign_id == cid)
+        except (ValueError, TypeError):
+            pass
+    valid = {"A", "B", "C", "D"}
+    if cls and cls.upper() == "REVIEW":
+        stmt = stmt.where(ScoreSnapshot.confidence == Confidence.LOW)
+    elif cls and cls.upper() in valid:
+        stmt = stmt.where(ScoreSnapshot.lead_class == LeadClass(cls.upper()))
+
+    buf = io.StringIO()
+    writer = _csv.writer(buf)
+    writer.writerow([
+        "name", "city", "region", "category", "website", "phone", "email",
+        "class", "score", "confidence",
+        "need", "ability", "timing", "reachability",
+    ])
+    for biz, snap in session.execute(stmt).all():
+        sub = snap.sub_scores if snap and snap.sub_scores else {}
+        writer.writerow([
+            biz.name,
+            biz.city or "",
+            biz.region or "",
+            biz.category or "",
+            biz.website or "",
+            biz.phone or "",
+            biz.email or "",
+            snap.lead_class.value if snap else "",
+            snap.score if snap else "",
+            snap.confidence.value if snap else "",
+            sub.get("need", ""),
+            sub.get("ability", ""),
+            sub.get("timing", ""),
+            sub.get("reachability", ""),
+        ])
+    buf.seek(0)
+    filename = f"opportunities_{datetime.now(UTC).strftime('%Y%m%d_%H%M')}.csv"
+    return StreamingResponse(
+        iter([buf.read()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
