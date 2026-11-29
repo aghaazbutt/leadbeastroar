@@ -53,9 +53,10 @@
           <input type="hidden" name="quote_usd" value="0">
           <button type="submit" class="btn-ghost" style="color:var(--accent)">Create deal</button>
         </form>
-        {% if snap and snap.lead_class.value in ['A', 'B'] %}
-          <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Download PDF</a>
-        {% endif %}
+        <a href="/ui/reports/{{ biz.id }}" class="btn-ghost"
+           title="{% if snap and snap.lead_class.value in ['A', 'B'] %}Ready to send{% else %}Preview only — consider upgrading score first{% endif %}">
+          View visibility report
+        </a>
         <a href="/ui/business/{{ biz.id }}/download.csv" class="btn-ghost">Download CSV</a>
       </div>
     </div>
