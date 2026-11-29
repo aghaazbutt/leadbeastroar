@@ -1395,6 +1395,48 @@ def panic_alert_dismiss(
     return RedirectResponse(url="/ui/panic", status_code=303)
 
 
+@router.post("/panic/watches/delete-all", dependencies=[UiAuthDep])
+def panic_watches_delete_all(
+    session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    """Delete every panic watch + all its alerts. Operator must confirm in UI."""
+    # Alerts first (no cascade declared in the model).
+    n_alerts = int(
+        session.execute(select(func.count(PanicAlert.id))).scalar_one() or 0
+    )
+    n_watches = int(
+        session.execute(select(func.count(PanicWatch.id))).scalar_one() or 0
+    )
+    session.execute(PanicAlert.__table__.delete())
+    session.execute(PanicWatch.__table__.delete())
+    session.commit()
+    return RedirectResponse(
+        url=f"/ui/panic?wiped_watches={n_watches}&wiped_alerts={n_alerts}",
+        status_code=303,
+    )
+
+
+@router.post("/panic/alerts/clear-all", dependencies=[UiAuthDep])
+def panic_alerts_clear_all(
+    session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    """Mark every NEW alert as DISMISSED. Watches stay in place."""
+    n = int(
+        session.execute(
+            select(func.count(PanicAlert.id)).where(
+                PanicAlert.status == PanicAlertStatus.NEW
+            )
+        ).scalar_one() or 0
+    )
+    session.execute(
+        PanicAlert.__table__.update()
+        .where(PanicAlert.status == PanicAlertStatus.NEW)
+        .values(status=PanicAlertStatus.DISMISSED)
+    )
+    session.commit()
+    return RedirectResponse(url=f"/ui/panic?cleared={n}", status_code=303)
+
+
 def _geocode_address(address: str) -> tuple[float, float, str] | None:
     """Resolve a free-text address to (lat, lng, resolved_label) via OpenStreetMap
     Nominatim. Free, no key required. Returns None on failure."""

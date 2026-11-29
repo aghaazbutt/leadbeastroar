@@ -10,9 +10,19 @@
         it tells you the moment a business matches.
       </p>
     </div>
-    <form method="post" action="/ui/panic/evaluate" class="inline">
-      <button class="bg-slate-900 text-white rounded px-4 py-2 text-sm font-medium">Run now</button>
-    </form>
+    <div class="flex items-center gap-2">
+      <form method="post" action="/ui/panic/alerts/clear-all" class="inline"
+            onsubmit="return confirm('Dismiss ALL new alerts? (watches stay enabled)');">
+        <button class="btn-ghost">Clear all alerts</button>
+      </form>
+      <form method="post" action="/ui/panic/watches/delete-all" class="inline"
+            onsubmit="return confirm('Delete ALL watches and ALL alerts? Cannot be undone.');">
+        <button class="btn-ghost text-red-600 border-red-200">Delete all watches</button>
+      </form>
+      <form method="post" action="/ui/panic/evaluate" class="inline">
+        <button class="btn-primary">Run now</button>
+      </form>
+    </div>
   </div>
 
   {% if request.query_params.get("created") %}
@@ -23,6 +33,17 @@
   {% if request.query_params.get("evaluated") %}
     <div class="mb-4 text-sm bg-emerald-50 border border-emerald-200 text-emerald-800 rounded px-3 py-2">
       Re-evaluated · {{ request.query_params.get("evaluated") }} new alert(s).
+    </div>
+  {% endif %}
+  {% if request.query_params.get("wiped_watches") %}
+    <div class="mb-4 text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded px-3 py-2">
+      ✓ Deleted {{ request.query_params.get("wiped_watches") }} watch(es) and
+      {{ request.query_params.get("wiped_alerts") }} alert(s).
+    </div>
+  {% endif %}
+  {% if request.query_params.get("cleared") %}
+    <div class="mb-4 text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded px-3 py-2">
+      ✓ Dismissed {{ request.query_params.get("cleared") }} alert(s). Watches stayed enabled.
     </div>
   {% endif %}
 
