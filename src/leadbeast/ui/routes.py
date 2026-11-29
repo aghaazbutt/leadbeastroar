@@ -44,6 +44,7 @@ from leadbeast.db.models import (
     Draft,
     DraftStatus,
     EvidenceEvent,
+    EvidenceState,
     Launch,
     LaunchStatus,
     LeadClass,

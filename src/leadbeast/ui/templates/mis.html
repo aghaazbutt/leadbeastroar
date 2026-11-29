@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}Market Intelligence · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6 space-y-6">
+  <div>
+    <h1 class="text-2xl font-semibold">Market Intelligence</h1>
+    <p class="text-sm text-slate-500 mt-1 max-w-3xl">
+      Live reports from the database — funnel, per-campaign performance,
+      most-common problems, signal precision. Replaces the stubbed Market
+      page with real counts.
+    </p>
+  </div>
+
+  <!-- Full funnel -->
+  <div class="panel p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="font-semibold">Full funnel</h2>
+      <div class="text-xs text-slate-500">Lost deals: <b>{{ lost }}</b></div>
+    </div>
+    <div class="space-y-2">
+      {% for label, n in funnel %}
+        {% set pct = (100 * n / funnel_total)|round %}
+        <div>
+          <div class="flex justify-between text-sm">
+            <span>{{ label }}</span>
+            <span><b>{{ n }}</b> <span class="text-slate-500">({{ pct }}%)</span></span>
+          </div>
+          <div class="h-2 mt-1 rounded bg-stone-200 overflow-hidden">
+            <div class="h-full" style="width: {{ pct if pct <= 100 else 100 }}%; background:var(--accent); opacity: {{ 0.4 + (loop.index0 / 12) }}"></div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-6">
+    <!-- Class distribution -->
+    <div class="panel p-5">
+      <h2 class="font-semibold mb-4">Where the gap is, by class</h2>
+      <div class="space-y-3">
+        {% set colors = {'A':'#166534','B':'#1e40af','C':'#b45309','D':'#64748b'} %}
+        {% set labels = {'A':'A Invisible','B':'B Weak site','C':'C Unranked','D':'D Marketing inactive'} %}
+        {% for cls in ['A','B','C','D'] %}
+          {% set v = class_dist.get(cls, 0) %}
+          <div>
+            <div class="flex justify-between text-sm">
+              <span>{{ labels[cls] }}</span>
+              <span class="font-semibold">{{ v }}</span>
+            </div>
+            <div class="h-2 mt-1 rounded bg-stone-200 overflow-hidden">
+              <div class="h-full" style="width: {{ (100 * v / class_max)|round if class_max else 0 }}%; background: {{ colors[cls] }}"></div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Problem distribution -->
+    <div class="panel p-5">
+      <h2 class="font-semibold mb-4">Top problems found</h2>
+      <p class="text-xs text-slate-500 mb-3">Count of OBSERVED_NO + NOT_DETECTED evidence per signal.</p>
+      <div class="space-y-2">
+        {% for p in problem_dist %}
+          <div>
+            <div class="flex justify-between text-sm">
+              <span class="truncate">{{ p.signal }}</span>
+              <span class="font-semibold">{{ p.total }}</span>
+            </div>
+            <div class="h-2 mt-1 rounded bg-stone-200 overflow-hidden">
+              <div class="h-full" style="width: {{ (100 * p.total / problem_max)|round }}%; background:#b45309"></div>
+            </div>
+          </div>
+        {% else %}
+          <div class="text-sm text-slate-400">No evidence rows yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-campaign performance -->
+  <div class="panel">
+    <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
+      <h2 class="font-semibold">Per-campaign performance</h2>
+      <span class="text-xs text-slate-500">Latest 10 campaigns</span>
+    </div>
+    <table class="w-full text-sm">
+      <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
+        <tr>
+          <th class="py-2 pl-5">Campaign</th>
+          <th class="py-2">Status</th>
+          <th class="py-2">Scored</th>
+          <th class="py-2">Class A/B</th>
+          <th class="py-2">Drafted</th>
+          <th class="py-2">Deals</th>
+          <th class="py-2">Won</th>
+          <th class="py-2 pr-5">Win rate</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in camp_perf %}
+          <tr class="border-b" style="border-color:var(--line)">
+            <td class="py-2 pl-5 font-medium">{{ c.name }}</td>
+            <td class="py-2">
+              <span class="text-xs rounded px-2 py-0.5 bg-stone-100 text-slate-700">{{ c.status }}</span>
+            </td>
+            <td class="py-2">{{ c.scored }}</td>
+            <td class="py-2" style="color:var(--accent)">{{ c.class_ab }}</td>
+            <td class="py-2">{{ c.drafted }}</td>
+            <td class="py-2">{{ c.deals }}</td>
+            <td class="py-2 font-medium">{{ c.won }}</td>
+            <td class="py-2 pr-5 {% if c.win_rate >= 5 %}text-emerald-700{% elif c.win_rate > 0 %}text-amber-700{% else %}text-slate-400{% endif %}">{{ c.win_rate }}%</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="8" class="py-6 pl-5 text-slate-400">No campaigns yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Signal precision -->
+  <div class="grid grid-cols-2 gap-6">
+    <div class="panel p-5">
+      <h2 class="font-semibold mb-2">Which signals earn their place</h2>
+      <p class="text-xs text-slate-500 mb-4">A signal is only used once it's right at least 90% of the time on the golden set.</p>
+      <table class="w-full text-sm">
+        <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
+          <tr><th class="py-2">Signal</th><th class="py-2 w-24">Precision</th><th class="py-2 w-28">Status</th></tr>
+        </thead>
+        <tbody>
+          {% for s in signals %}
+            <tr class="border-b" style="border-color:var(--line)">
+              <td class="py-2">{{ s.name }}</td>
+              <td class="py-2">{{ s.precision }}%</td>
+              <td class="py-2 font-medium
+                {% if s.status == 'Live' %}text-emerald-700{% else %}text-amber-700{% endif %}">
+                {{ s.status }}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="text-xs text-slate-400 mt-3">
+        Precision numbers pending a wired golden-label engine (M16). Values shown are the
+        pack defaults from the spec.
+      </div>
+    </div>
+
+    <div class="panel p-5 text-sm space-y-3">
+      <h2 class="font-semibold">What the system learned</h2>
+      <div>
+        <div class="font-semibold">Not enough outcomes yet.</div>
+        <div class="text-slate-600">
+          Weights stay at the pack defaults until about 100 outcomes and at
+          least 20 wins are logged.
+        </div>
+      </div>
+      <div>
+        <div class="font-semibold">Next review:</div>
+        <div class="text-slate-600">
+          after the first 20 contacted businesses, tag each as won, lost or
+          no reply, and why.
+        </div>
+      </div>
+      <div>
+        <div class="font-semibold">Then:</div>
+        <div class="text-slate-600">
+          a challenger model is tested against the current one. It only
+          replaces it if it does better on the same data.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
