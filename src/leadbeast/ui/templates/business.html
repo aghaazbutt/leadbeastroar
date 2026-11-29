@@ -48,6 +48,11 @@
         <form method="post" action="/ui/business/{{ biz.id }}/run-pipeline" class="inline">
           <button type="submit" class="btn-ghost">Run pipeline</button>
         </form>
+        <form method="post" action="/ui/deals/create" class="inline">
+          <input type="hidden" name="business_id" value="{{ biz.id }}">
+          <input type="hidden" name="quote_usd" value="0">
+          <button type="submit" class="btn-ghost" style="color:var(--accent)">Create deal</button>
+        </form>
         {% if snap and snap.lead_class.value in ['A', 'B'] %}
           <a href="/ui/reports/{{ biz.id }}" class="btn-ghost">Download PDF</a>
         {% endif %}

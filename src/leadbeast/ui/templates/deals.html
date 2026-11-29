@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Deal-to-Delivery · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6 space-y-6">
+  <div class="flex items-start justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold">Deal-to-Delivery</h1>
+      <p class="text-sm text-slate-500 mt-1 max-w-3xl">
+        From quote to delivered result and the next sale. One deal per
+        business per campaign. Advance deals through the stages; each stage
+        writes its own date stamp.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <form method="get" action="/ui/deals" class="flex gap-1">
+        <select name="campaign" onchange="this.form.submit()" class="text-sm border border-slate-300 rounded px-2 py-1.5">
+          <option value="">All campaigns</option>
+          {% for c in campaigns %}
+            <option value="{{ c.id }}" {% if active_campaign and c.id == active_campaign.id %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
+  </div>
+
+  {% if request.query_params.get('created') %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">✓ Deal created as LEAD.</div>
+  {% elif request.query_params.get('err') == 'exists' %}
+    <div class="panel p-3 border-l-4 border-amber-600 bg-amber-50 text-sm">A deal already exists for this (business, campaign). Advance or mark it LOST first.</div>
+  {% endif %}
+
+  <!-- KPIs -->
+  <div class="grid grid-cols-5 gap-4">
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Deals total</div>
+      <div class="text-3xl font-semibold">{{ total_deals }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Open pipeline</div>
+      <div class="text-3xl font-semibold text-amber-700">{{ open_pipeline_usd }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Revenue won</div>
+      <div class="text-3xl font-semibold" style="color:var(--accent)">{{ revenue_won_usd }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Delivered</div>
+      <div class="text-3xl font-semibold">{{ by_stage.delivered|length + by_stage.next_sale|length }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Lost</div>
+      <div class="text-3xl font-semibold text-slate-400">{{ by_stage.lost|length }}</div>
+    </div>
+  </div>
+
+  <!-- Kanban -->
+  <div class="grid grid-cols-7 gap-3">
+    {% for stage in stages %}
+      {% set deals = by_stage.get(stage, []) %}
+      {% set cls = {
+        'lead':       'bg-stone-50 border-stone-200',
+        'quoted':     'bg-amber-50 border-amber-200',
+        'agreed':     'bg-indigo-50 border-indigo-200',
+        'invoiced':   'bg-blue-50 border-blue-200',
+        'delivered':  'bg-emerald-50 border-emerald-200',
+        'next_sale':  'bg-emerald-100 border-emerald-300',
+        'lost':       'bg-red-50 border-red-200',
+      }[stage] %}
+      <div class="rounded border {{ cls }} p-3 min-h-[320px]">
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-xs font-semibold uppercase tracking-wide text-slate-700">{{ stage.replace('_', ' ') }}</div>
+          <span class="text-xs text-slate-500">{{ deals|length }}</span>
+        </div>
+        <div class="space-y-2">
+          {% for d in deals %}
+            <div class="bg-white rounded border px-2.5 py-2 text-xs" style="border-color:var(--line)">
+              <div class="font-semibold">
+                <a href="/ui/business/{{ d.business_id }}" class="hover:underline">{{ d.business_name }}</a>
+              </div>
+              <div class="text-slate-500">{{ d.city or '' }}</div>
+              <div class="mt-1">{{ d.quote_usd }}</div>
+              {% if d.agreement_date %}<div class="text-[11px] text-slate-500">Agreed {{ d.agreement_date.strftime('%m-%d') }}</div>{% endif %}
+              {% if d.invoice_date %}<div class="text-[11px] text-slate-500">Invoiced {{ d.invoice_date.strftime('%m-%d') }}</div>{% endif %}
+              {% if d.delivered_date %}<div class="text-[11px] text-emerald-700">Delivered {{ d.delivered_date.strftime('%m-%d') }}</div>{% endif %}
+              {% if d.next_sale_due %}<div class="text-[11px] text-amber-700">Next sale by {{ d.next_sale_due.strftime('%m-%d') }}</div>{% endif %}
+              <div class="mt-2 flex gap-1">
+                {% if stage != 'lost' %}
+                  <form method="post" action="/ui/deals/{{ d.id }}/advance" class="inline">
+                    {% if stage == 'lead' %}<input type="hidden" name="quote_usd" value="{{ d.quote_cents / 100 }}">{% endif %}
+                    <button class="btn-primary text-[11px] py-0.5 px-2">
+                      {% if stage == 'lead' %}→ Quoted
+                      {% elif stage == 'quoted' %}→ Agreed
+                      {% elif stage == 'agreed' %}→ Invoiced
+                      {% elif stage == 'invoiced' %}→ Delivered
+                      {% elif stage == 'delivered' %}→ Next sale
+                      {% elif stage == 'next_sale' %}→ Re-quote
+                      {% endif %}
+                    </button>
+                  </form>
+                  <form method="post" action="/ui/deals/{{ d.id }}/lost" class="inline">
+                    <button class="text-[11px] text-slate-500 hover:text-red-600 px-1">Lost</button>
+                  </form>
+                {% else %}
+                  <div class="text-[11px] text-red-700">{{ d.notes or 'lost' }}</div>
+                {% endif %}
+                <form method="post" action="/ui/deals/{{ d.id }}/delete" class="inline"
+                      onsubmit="return confirm('Delete deal?');">
+                  <button class="text-[11px] text-slate-400 hover:text-red-600 px-1">×</button>
+                </form>
+              </div>
+            </div>
+          {% else %}
+            <div class="text-[11px] text-slate-400 text-center py-4">empty</div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- Quick-create -->
+  <div class="panel p-5">
+    <h2 class="font-semibold mb-3">New deal</h2>
+    <form method="post" action="/ui/deals/create" class="grid grid-cols-6 gap-2 items-end">
+      <div class="col-span-3">
+        <label class="block text-xs text-slate-500 mb-1">Business (paste id)</label>
+        <input name="business_id" required placeholder="01a2…"
+               class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Campaign (opt)</label>
+        <select name="campaign_id" class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+          <option value="">—</option>
+          {% for c in campaigns %}
+            <option value="{{ c.id }}" {% if active_campaign and c.id == active_campaign.id %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Quote (USD)</label>
+        <input name="quote_usd" type="number" step="0.01" placeholder="0"
+               class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+      </div>
+      <button class="btn-primary">Create deal</button>
+    </form>
+    <p class="text-xs text-slate-500 mt-2">
+      Tip: easier to use the "Create deal" button on a Business 360 page.
+    </p>
+  </div>
+</div>
+{% endblock %}
