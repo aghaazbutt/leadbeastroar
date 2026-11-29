@@ -15,7 +15,12 @@
         <tbody>
           <tr class="border-b" style="border-color:var(--line)">
             <td class="py-2 text-slate-500">Model</td>
-            <td class="py-2 font-medium text-right">{{ settings_view.model_provider }}</td>
+            <td class="py-2 font-medium text-right">
+              {{ settings_view.model_provider }}
+              <div class="text-xs text-slate-400 font-normal">
+                options: null · ollama · anthropic · groq · gemini · cerebras
+              </div>
+            </td>
           </tr>
           <tr class="border-b" style="border-color:var(--line)">
             <td class="py-2 text-slate-500">Channel</td>

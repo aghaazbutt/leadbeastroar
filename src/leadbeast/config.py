@@ -45,13 +45,19 @@ class Settings(BaseSettings):
     cap_per_day_cents: int = Field(2000, alias="LB_CAP_PER_DAY")
     cap_per_month_cents: int = Field(30000, alias="LB_CAP_PER_MONTH")
 
-    model_provider: Literal["ollama", "anthropic", "openai"] = Field(
-        "ollama", alias="LB_MODEL_PROVIDER"
-    )
+    model_provider: Literal[
+        "ollama", "anthropic", "openai", "groq", "gemini", "cerebras", "null"
+    ] = Field("ollama", alias="LB_MODEL_PROVIDER")
     ollama_host: str = Field("http://ollama:11434", alias="OLLAMA_HOST")
     ollama_model: str = Field("llama3.1:8b", alias="OLLAMA_MODEL")
     anthropic_api_key: str = Field("", alias="ANTHROPIC_API_KEY")
     anthropic_model: str = Field("claude-sonnet-4-6", alias="ANTHROPIC_MODEL")
+    groq_api_key: str = Field("", alias="GROQ_API_KEY")
+    groq_model: str = Field("llama-3.3-70b-versatile", alias="GROQ_MODEL")
+    gemini_api_key: str = Field("", alias="GEMINI_API_KEY")
+    gemini_model: str = Field("gemini-2.0-flash", alias="GEMINI_MODEL")
+    cerebras_api_key: str = Field("", alias="CEREBRAS_API_KEY")
+    cerebras_model: str = Field("llama3.3-70b", alias="CEREBRAS_MODEL")
 
     google_places_api_key: str = Field("", alias="GOOGLE_PLACES_API_KEY")
     osm_user_agent: str = Field("leadbeast/0.1", alias="OSM_USER_AGENT")

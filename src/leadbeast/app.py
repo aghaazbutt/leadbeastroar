@@ -21,6 +21,9 @@ from leadbeast.adapters.channel.ses import SesChannel
 from leadbeast.adapters.crm.espo import EspoCrm
 from leadbeast.adapters.crm.null import NullCrm
 from leadbeast.adapters.model.anthropic import AnthropicModel
+from leadbeast.adapters.model.cerebras import CerebrasModel
+from leadbeast.adapters.model.gemini import GeminiModel
+from leadbeast.adapters.model.groq import GroqModel
 from leadbeast.adapters.model.null import NullModel
 from leadbeast.adapters.model.ollama import OllamaModel
 from leadbeast.adapters.registry import registry
@@ -48,6 +51,12 @@ def _register_adapters() -> None:
 
     if s.model_provider == "anthropic":
         registry.register(ModelClient, AnthropicModel())
+    elif s.model_provider == "groq":
+        registry.register(ModelClient, GroqModel())
+    elif s.model_provider == "gemini":
+        registry.register(ModelClient, GeminiModel())
+    elif s.model_provider == "cerebras":
+        registry.register(ModelClient, CerebrasModel())
     elif s.model_provider == "ollama":
         registry.register(ModelClient, OllamaModel())
     else:
