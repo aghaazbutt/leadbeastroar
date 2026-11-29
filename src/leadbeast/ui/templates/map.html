@@ -7,9 +7,16 @@
 <div class="p-6">
   <h1 class="text-2xl font-semibold">Map targeting</h1>
   <p class="text-sm text-slate-500 mt-1 mb-5">
-    Drop a pin or type coordinates. LeadBeast shows the ideal customers
-    already found nearby.
+    Click the map to drop a pin, or type coordinates. LeadBeast shows the ideal customers
+    already found nearby. Use the <b>Ingest here</b> panel below the map to pull fresh
+    businesses from OpenStreetMap or Google Places into a campaign.
   </p>
+
+  {% if request.query_params.get('ingested') %}
+    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
+      ✓ Ingested <b>{{ request.query_params.get('ingested') }}</b> new businesses into the selected campaign.
+    </div>
+  {% endif %}
 
   <form method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-end">
     <div class="col-span-5">
@@ -92,6 +99,30 @@
           </div>
         </div>
 
+        <div class="panel p-4 space-y-3">
+          <div class="font-semibold text-sm">Ingest fresh businesses here</div>
+          <form method="post" action="/ui/map/ingest" class="space-y-2">
+            <input type="hidden" name="lat" value="{{ lat }}">
+            <input type="hidden" name="lng" value="{{ lng }}">
+            <input type="hidden" name="radius_km" value="{{ radius_km }}">
+            <select name="campaign_id" required
+                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+              <option value="">-- select campaign --</option>
+              {% for c in campaigns %}
+                <option value="{{ c.id }}">{{ c.name }}</option>
+              {% endfor %}
+            </select>
+            <select name="source"
+                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+              <option value="osm">OpenStreetMap (free, broad)</option>
+              <option value="places">Google Places (paid, cleaner)</option>
+            </select>
+            <input name="place_type" type="text" placeholder="Places type: dentist, lawyer… (optional)"
+                   class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+            <button type="submit" class="w-full btn-primary">Ingest at this pin</button>
+          </form>
+        </div>
+
         {% if results %}
           <div class="panel p-4 space-y-2">
             <form method="post" action="/ui/dialer/queue" class="block">
@@ -125,7 +156,15 @@
           fillColor: '#0e6e5a',
           fillOpacity: 0.08,
         }).addTo(map);
-        L.marker(center).addTo(map).bindPopup('Target pin');
+        const centerMarker = L.marker(center, {draggable: true}).addTo(map).bindPopup('Target pin — drag or click map to move');
+        function updateForm(lat, lng) {
+          document.querySelector('input[name="lat"]').value = lat.toFixed(6);
+          document.querySelector('input[name="lng"]').value = lng.toFixed(6);
+          document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lat"]').forEach(i => i.value = lat.toFixed(6));
+          document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lng"]').forEach(i => i.value = lng.toFixed(6));
+        }
+        centerMarker.on('dragend', e => updateForm(e.target.getLatLng().lat, e.target.getLatLng().lng));
+        map.on('click', e => { centerMarker.setLatLng(e.latlng); updateForm(e.latlng.lat, e.latlng.lng); });
 
         const results = {{ results | tojson }};
         const bounds = [center];

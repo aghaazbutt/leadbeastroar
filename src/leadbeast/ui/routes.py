@@ -1019,7 +1019,90 @@ def map_view(
             "categories": categories,
             "results": results,
             "searched": searched,
+            "campaigns": _list_active_campaigns(session),
         },
+    )
+
+
+def _list_active_campaigns(session: Session) -> list[dict[str, str]]:
+    rows = session.execute(
+        select(Campaign.id, Campaign.name).order_by(Campaign.name)
+    ).all()
+    return [{"id": str(cid), "name": name} for cid, name in rows]
+
+
+@router.post("/map/ingest", dependencies=[UiAuthDep])
+async def map_ingest(
+    session: Annotated[Session, SessDep],
+    lat: Annotated[float, Form()],
+    lng: Annotated[float, Form()],
+    radius_km: Annotated[float, Form()],
+    campaign_id: Annotated[str, Form()],
+    source: Annotated[str, Form()] = "osm",
+    place_type: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    """Ingest businesses around a pin into a campaign and bounce back to the map."""
+    from leadbeast.adapters.source.osm import OsmOverpassAdapter
+    from leadbeast.adapters.source.places import GooglePlacesAdapter
+    from leadbeast.db.models import SourceRecord
+    from leadbeast.pipeline.stages import resolve_business
+
+    campaign = session.execute(
+        select(Campaign).where(Campaign.id == uuid.UUID(campaign_id))
+    ).scalar_one_or_none()
+    if campaign is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    radius_m = int(max(100.0, min(50000.0, radius_km * 1000.0)))
+
+    if source == "places":
+        adapter = GooglePlacesAdapter()
+        query: dict[str, object] = {
+            "lat": lat, "lon": lng, "radius_m": radius_m, "max_pages": 1,
+        }
+        if place_type:
+            query["type"] = place_type
+    else:
+        adapter = OsmOverpassAdapter()
+        query = {"lat": lat, "lon": lng, "radius_m": radius_m}
+
+    new_count = 0
+    async for rec in adapter.fetch(query=query):
+        existing = session.execute(
+            select(SourceRecord).where(
+                SourceRecord.source_key == rec.source_key,
+                SourceRecord.external_id == rec.external_id,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            continue
+        sr = SourceRecord(
+            source_key=rec.source_key,
+            external_id=rec.external_id,
+            raw={
+                "name": rec.name,
+                "website": rec.website,
+                "phone": rec.phone,
+                "email": rec.email,
+                "address": rec.address,
+                "city": rec.city,
+                "region": rec.region,
+                "country": rec.country,
+                "category": rec.category,
+                "latitude": str(rec.latitude) if rec.latitude is not None else None,
+                "longitude": str(rec.longitude) if rec.longitude is not None else None,
+                "employee_count_est": rec.employee_count_est,
+            },
+        )
+        session.add(sr)
+        session.flush()
+        resolve_business(session, source_record_id=sr.id)
+        new_count += 1
+    session.commit()
+
+    return RedirectResponse(
+        url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&ingested={new_count}",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
 
 
