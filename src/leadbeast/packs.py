@@ -94,12 +94,53 @@ def _normalize_name(name: str) -> str:
 DEMO_CAMPAIGN_NAME = "Demo Visibility Gap"
 
 
+def _backfill_business_geo(session: Session, *, csv_path: Path) -> int:
+    """Patch existing businesses with lat/lng from the CSV when either column is NULL."""
+    with csv_path.open(encoding="utf-8", newline="") as fh:
+        csv_rows = {
+            _normalize_name(row["name"]): row
+            for row in csv.DictReader(fh)
+            if row.get("name")
+        }
+    patched = 0
+    stmt = select(Business).where(
+        (Business.latitude.is_(None)) | (Business.longitude.is_(None))
+    )
+    for biz in session.execute(stmt).scalars():
+        key = _normalize_name(biz.name)
+        row = csv_rows.get(key)
+        if row is None:
+            continue
+        lat = _as_decimal(row.get("latitude"))
+        lng = _as_decimal(row.get("longitude"))
+        if lat is None and lng is None:
+            continue
+        if lat is not None:
+            biz.latitude = lat
+        if lng is not None:
+            biz.longitude = lng
+        emp = _as_int(row.get("employee_count_est"))
+        if emp is not None and biz.employee_count_est is None:
+            biz.employee_count_est = emp
+        session.add(biz)
+        patched += 1
+    if patched:
+        session.commit()
+    return patched
+
+
 def seed_demo_businesses(session: Session, *, csv_path: Path) -> int:
-    """If the business table is empty, ingest the shipped CSV. Returns count."""
+    """If the business table is empty, ingest the shipped CSV. Returns count.
+
+    Also back-fills missing lat/lng/employee_count on existing businesses
+    that match a CSV row by name — covers Railway deploys that ingested
+    the CSV before those columns were carried through the resolver."""
+    if not csv_path.exists():
+        return 0
+
     biz_count = session.execute(select(func.count(Business.id))).scalar_one() or 0
     if biz_count > 0:
-        return 0
-    if not csv_path.exists():
+        _backfill_business_geo(session, csv_path=csv_path)
         return 0
 
     pack = session.execute(
