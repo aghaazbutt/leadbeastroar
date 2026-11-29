@@ -165,6 +165,32 @@ class Pack(Base):
     )
 
 
+class Offer(Base):
+    """What the operator sells. Required by Campaign per Product Rule #1 (offer-first).
+
+    Fees and values are stored in integer cents to avoid rounding loss. The
+    payback rule (Product Rule #9) uses customer_value / monthly_fee — a low-end
+    multiple below 2.0 is flagged in UI and blocked from going live.
+    """
+
+    __tablename__ = "offer"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid7)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    monthly_fee_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    customer_value_low_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    customer_value_high_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    trade: Mapped[str] = mapped_column(String(120), nullable=False, default="general")
+    preset_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    service_fit_profile: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Campaign(Base):
     __tablename__ = "campaign"
 
@@ -173,6 +199,11 @@ class Campaign(Base):
     pack_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("pack.id"), nullable=False
     )
+    offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("offer.id"), nullable=True
+    )
+    area: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    size_band: Mapped[str] = mapped_column(String(32), nullable=False, default="1-25")
     status: Mapped[CampaignStatus] = mapped_column(
         Enum(CampaignStatus, name="campaign_status"),
         nullable=False,
@@ -191,6 +222,7 @@ class Campaign(Base):
     )
 
     pack: Mapped[Pack] = relationship()
+    offer: Mapped[Offer | None] = relationship()
 
 
 # --- Business / source --------------------------------------------------

@@ -40,6 +40,7 @@ from leadbeast.api.v1 import (
 from leadbeast.config import get_settings
 from leadbeast.db.session import SessionLocal
 from leadbeast.logging import configure_logging, get_logger
+from leadbeast.offers import seed_preset_offers
 from leadbeast.packs import seed_default_packs, seed_demo_businesses, seed_demo_scores
 from leadbeast.ui import routes as ui_routes
 
@@ -91,12 +92,15 @@ async def lifespan(app: FastAPI):
     _register_adapters()
     with SessionLocal() as session:
         inserted_packs = seed_default_packs(session)
+        inserted_offers = seed_preset_offers(session)
         inserted_biz = seed_demo_businesses(
             session,
             csv_path=Path(__file__).parent.parent.parent / "seeds" / "businesses.csv",
         )
     if inserted_packs:
         log.info("packs.seeded", count=inserted_packs)
+    if inserted_offers:
+        log.info("offers.seeded", count=inserted_offers)
     if inserted_biz:
         log.info("demo_businesses.seeded", count=inserted_biz)
 

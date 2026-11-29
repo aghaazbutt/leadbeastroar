@@ -826,6 +826,9 @@ def sources(request: Request, session: Annotated[Session, SessDep]) -> HTMLRespo
 def campaigns_list(
     request: Request, session: Annotated[Session, SessDep]
 ) -> HTMLResponse:
+    from leadbeast.db.models import Offer
+    from leadbeast.offers import PRESETS, TRADES, payback_range
+
     rows = list(
         session.execute(
             select(Campaign).order_by(Campaign.created_at.desc())
@@ -834,28 +837,110 @@ def campaigns_list(
         .all()
     )
     packs = list(session.execute(select(Pack)).scalars().all())
+    preset_offers = list(
+        session.execute(
+            select(Offer).where(Offer.preset_key.is_not(None)).order_by(Offer.name)
+        ).scalars().all()
+    )
+    # Pair each preset DB row with its presentation metadata from offers.py
+    preset_meta = {p.key: p for p in PRESETS}
+    offer_cards = [
+        {
+            "id": str(o.id),
+            "key": o.preset_key,
+            "name": o.name,
+            "description": o.description or "",
+            "monthly_fee": o.monthly_fee_cents / 100,
+            "value_low": o.customer_value_low_cents / 100,
+            "value_high": o.customer_value_high_cents / 100,
+            "trade": o.trade,
+            "payback_low": payback_range(o)[0],
+            "payback_high": payback_range(o)[1],
+        }
+        for o in preset_offers
+    ]
+
     return _TEMPLATES.TemplateResponse(
         request,
         "campaigns.html",
-        {"campaigns": rows, "packs": packs, "nav_active": "campaigns"},
+        {
+            "campaigns": rows,
+            "packs": packs,
+            "offer_cards": offer_cards,
+            "trades": TRADES,
+            "nav_active": "campaigns",
+        },
     )
 
 
 @router.post("/campaigns")
 def campaigns_create(
-    name: Annotated[str, Form()],
-    pack_key: Annotated[str, Form()],
     session: Annotated[Session, SessDep],
+    name: Annotated[str, Form()],
+    offer_choice: Annotated[str, Form()],
+    area: Annotated[str, Form()],
+    size_band: Annotated[str, Form()] = "1-25",
+    pack_key: Annotated[str, Form()] = "visibility_gap",
+    monthly_fee: Annotated[str, Form()] = "",
+    value_low: Annotated[str, Form()] = "",
+    value_high: Annotated[str, Form()] = "",
+    trade: Annotated[str, Form()] = "home_services",
+    custom_name: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
+    """Create a campaign with an attached Offer (Product Rule #1)."""
+    from leadbeast.db.models import Offer
+    from leadbeast.offers import meets_payback_rule
+
     pack = session.execute(select(Pack).where(Pack.key == pack_key)).scalar_one_or_none()
     if pack is None:
         return RedirectResponse(url="/ui/campaigns?err=pack", status_code=303)
-    existing = session.execute(
-        select(Campaign).where(Campaign.name == name)
-    ).scalar_one_or_none()
-    if existing is not None:
+    if session.execute(select(Campaign).where(Campaign.name == name)).scalar_one_or_none():
         return RedirectResponse(url="/ui/campaigns?err=duplicate", status_code=303)
-    c = Campaign(name=name, pack_id=pack.id)
+
+    # Resolve the offer — preset by id, or build a custom one from the form.
+    offer: Offer | None = None
+    if offer_choice == "custom":
+        try:
+            fee_cents = int(round(float(monthly_fee) * 100))
+            low_cents = int(round(float(value_low) * 100))
+            high_cents = int(round(float(value_high) * 100))
+        except (TypeError, ValueError):
+            return RedirectResponse(url="/ui/campaigns?err=offer_numbers", status_code=303)
+        if fee_cents <= 0 or low_cents <= 0 or high_cents < low_cents:
+            return RedirectResponse(url="/ui/campaigns?err=offer_range", status_code=303)
+        offer = Offer(
+            name=(custom_name.strip() or f"Custom offer — {name}"),
+            description="Operator-defined offer",
+            monthly_fee_cents=fee_cents,
+            customer_value_low_cents=low_cents,
+            customer_value_high_cents=high_cents,
+            trade=trade,
+            preset_key=None,
+            service_fit_profile={},
+        )
+        session.add(offer)
+        session.flush()
+    else:
+        try:
+            offer = session.get(Offer, uuid.UUID(offer_choice))
+        except (ValueError, TypeError):
+            offer = None
+        if offer is None:
+            return RedirectResponse(url="/ui/campaigns?err=offer_missing", status_code=303)
+
+    if not meets_payback_rule(offer):
+        return RedirectResponse(
+            url=f"/ui/campaigns?err=payback&fee={offer.monthly_fee_cents}&low={offer.customer_value_low_cents}",
+            status_code=303,
+        )
+
+    c = Campaign(
+        name=name,
+        pack_id=pack.id,
+        offer_id=offer.id,
+        area=area.strip() or None,
+        size_band=size_band,
+    )
     session.add(c)
     session.commit()
     return RedirectResponse(
