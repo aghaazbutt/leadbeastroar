@@ -87,9 +87,14 @@
       <div class="text-xs text-slate-500">Waiting your approval</div>
       <div class="text-3xl font-semibold text-amber-700">{{ kpis.pending }}</div>
     </div>
-    <div class="panel p-4">
-      <div class="text-xs text-slate-500">Replies this week</div>
-      <div class="text-3xl font-semibold">{{ kpis.replies_7d }}</div>
+    <div class="panel p-4 relative">
+      <div class="text-xs text-slate-500 flex items-center gap-2">
+        New customers, 30d
+        <span class="rounded-full px-1.5 py-0 text-[9px] font-semibold"
+              style="background:#1e293b;color:#fff">NEW</span>
+      </div>
+      <div class="text-3xl font-semibold text-indigo-700">{{ kpis.new_customers_30d }}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">Replies this week: {{ kpis.replies_7d }}</div>
     </div>
   </div>
 
@@ -130,11 +135,20 @@
                 </a>
               </td>
               <td class="py-2">
-                {% if o.lead_class %}
-                  <span class="chip-{{ o.lead_class }} rounded-full px-2.5 py-0.5 text-xs font-semibold">{{ o.lead_class }}</span>
-                {% else %}
-                  <span class="text-slate-300">—</span>
-                {% endif %}
+                <div class="flex items-center gap-1">
+                  {% if o.lead_class %}
+                    <span class="chip-{{ o.lead_class }} rounded-full px-2.5 py-0.5 text-xs font-semibold">{{ o.lead_class }}</span>
+                  {% else %}
+                    <span class="text-slate-300">—</span>
+                  {% endif %}
+                  {% if o.client_status == 'active' %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-emerald-100 text-emerald-800" title="Client Directory: Active">● active</span>
+                  {% elif o.client_status == 'inactive' %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-red-100 text-red-800" title="Client Directory: Inactive">● inactive</span>
+                  {% elif o.client_status == 'new_customer' %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-indigo-100 text-indigo-800" title="Client Directory: New customer">● new</span>
+                  {% endif %}
+                </div>
               </td>
               <td class="py-2 font-medium">{{ o.score if o.score is not none else '—' }}</td>
               <td class="py-2 text-slate-600">
@@ -142,7 +156,13 @@
                 {% else %}<span class="text-slate-400">No website</span>{% endif %}
               </td>
               <td class="py-2 text-xs">
-                {% if o.lead_class == 'A' %}
+                {% if o.client_status == 'inactive' %}
+                  <span class="text-red-700 font-medium">Inactive client</span>
+                {% elif o.client_status == 'active' %}
+                  <span class="text-emerald-700 font-medium">Active client</span>
+                {% elif o.client_status == 'new_customer' %}
+                  <span class="text-indigo-700 font-medium">New customer</span>
+                {% elif o.lead_class == 'A' %}
                   <span class="text-emerald-700 font-medium">Ready to approve</span>
                 {% elif o.lead_class == 'B' %}
                   <span class="text-slate-600">Needs contact</span>

@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Client Directory · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6 space-y-6">
+  <div class="flex items-start justify-between">
+    <div class="flex items-center gap-3">
+      <h1 class="text-2xl font-semibold">Client Directory</h1>
+      <span class="rounded-full px-2.5 py-0.5 text-xs font-medium"
+            style="background:#1e293b;color:#fff">NEW IN v3.7</span>
+    </div>
+    <details class="relative">
+      <summary class="btn-primary cursor-pointer list-none">+ Add client</summary>
+      <form method="post" action="/ui/clients/create"
+            class="absolute right-0 mt-2 z-10 bg-white border rounded-lg p-4 w-96 space-y-2 shadow-lg"
+            style="border-color:var(--line)">
+        <label class="block text-xs text-slate-500">Business (paste id)</label>
+        <input name="business_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+        <label class="block text-xs text-slate-500">Account name</label>
+        <input name="account_name" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+        <label class="block text-xs text-slate-500">Service bought</label>
+        <input name="service_bought" placeholder="e.g. Visibility retainer"
+               class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs text-slate-500">Value (USD)</label>
+            <input name="value_usd" type="number" step="0.01" value="0"
+                   class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500">Won N days ago</label>
+            <input name="won_days_ago" type="number" value="0" min="0"
+                   class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
+          </div>
+        </div>
+        <button class="w-full btn-primary mt-2">Create</button>
+      </form>
+    </details>
+  </div>
+
+  <p class="text-sm text-slate-500 max-w-3xl">
+    Every business you've closed — kept in one maintained list, with a persistent
+    status shown everywhere else in the product.
+  </p>
+
+  {% if request.query_params.get('created') %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">✓ Client created. Status badge now shows on Opportunities / Business 360 / Dialer.</div>
+  {% elif request.query_params.get('reopened') %}
+    <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">✓ Reopened — status flipped back to Active.</div>
+  {% elif request.query_params.get('churned') %}
+    <div class="panel p-3 border-l-4 border-stone-500 bg-stone-50 text-sm">Marked Inactive · churn reason recorded.</div>
+  {% elif request.query_params.get('err') == 'duplicate' %}
+    <div class="panel p-3 border-l-4 border-amber-600 bg-amber-50 text-sm">That business already has a client record.</div>
+  {% endif %}
+
+  <!-- Filter pills -->
+  <div class="flex items-center gap-2">
+    {% set tabs = [
+      ('',          'All',            items|length),
+      ('active',    '● Active',       counts.active),
+      ('inactive',  '● Inactive',     counts.inactive),
+      ('new_customer', '● New customer', counts.new_customer),
+    ] %}
+    {% for key, label, n in tabs %}
+      <a href="/ui/clients{% if key %}?status={{ key }}{% endif %}"
+         class="text-xs rounded-full px-3 py-1 border {% if active_filter == key or (not active_filter and not key) %}text-white border-transparent{% else %}bg-white text-slate-700 border-slate-200{% endif %}"
+         {% if active_filter == key or (not active_filter and not key) %}style="background:var(--ink)"{% endif %}>
+        {{ label }} ({{ n }})
+      </a>
+    {% endfor %}
+  </div>
+
+  <!-- KPIs -->
+  <div class="grid grid-cols-3 gap-4">
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Active clients</div>
+      <div class="text-3xl font-semibold" style="color:var(--accent)">{{ counts.active }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">Inactive — reopen candidates</div>
+      <div class="text-3xl font-semibold text-red-700">{{ counts.inactive }}</div>
+    </div>
+    <div class="panel p-4">
+      <div class="text-xs text-slate-500">New customers, last {{ new_customer_days }} days</div>
+      <div class="text-3xl font-semibold text-indigo-700">{{ counts.new_customer }}</div>
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="panel overflow-hidden">
+    <table class="w-full text-sm">
+      <thead class="text-xs text-slate-500 uppercase tracking-wide text-left border-b" style="border-color:var(--line)">
+        <tr>
+          <th class="py-3 pl-5">Business</th>
+          <th class="py-3">Status</th>
+          <th class="py-3">Service</th>
+          <th class="py-3">Value</th>
+          <th class="py-3">Since</th>
+          <th class="py-3">Last activity</th>
+          <th class="py-3 pr-5 text-right"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in items %}
+          <tr class="border-b" style="border-color:var(--line)">
+            <td class="py-3 pl-5">
+              <div class="font-semibold">
+                <a class="hover:underline" href="/ui/business/{{ c.business_id }}">{{ c.business_name }}</a>
+              </div>
+              <div class="text-xs text-slate-500">{{ c.city or '' }}{% if c.region %}, {{ c.region }}{% endif %}</div>
+            </td>
+            <td class="py-3">
+              {% if c.status == 'active' %}
+                <span class="text-xs rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-800">● Active</span>
+              {% elif c.status == 'inactive' %}
+                <span class="text-xs rounded-full px-2 py-0.5 bg-red-100 text-red-800">● Inactive</span>
+              {% elif c.status == 'new_customer' %}
+                <span class="text-xs rounded-full px-2 py-0.5 bg-indigo-100 text-indigo-800">● New customer</span>
+              {% endif %}
+            </td>
+            <td class="py-3 text-slate-700">{{ c.service }}</td>
+            <td class="py-3 font-medium">{{ c.value_usd }}</td>
+            <td class="py-3 text-slate-500">{{ c.won_at.strftime('%Y-%m-%d') }}</td>
+            <td class="py-3 text-slate-500">{% if c.last_activity_at %}{{ c.last_activity_at.strftime('%Y-%m-%d') }}{% else %}—{% endif %}</td>
+            <td class="py-3 pr-5 text-right">
+              {% if c.status == 'inactive' %}
+                <form method="post" action="/ui/clients/{{ c.id }}/reopen" class="inline">
+                  <button class="text-xs rounded border border-slate-300 bg-white px-3 py-1 hover:bg-stone-50">Reopen</button>
+                </form>
+              {% else %}
+                <a href="/ui/business/{{ c.business_id }}"
+                   class="text-xs rounded border border-slate-300 bg-white px-3 py-1 hover:bg-stone-50">View</a>
+              {% endif %}
+              {% if c.status != 'inactive' %}
+                <form method="post" action="/ui/clients/{{ c.id }}/churn" class="inline ml-1"
+                      onsubmit="return confirm('Mark {{ c.business_name }} as churned (Inactive)?');">
+                  <input type="hidden" name="reason" value="manual churn via Client Directory">
+                  <button class="text-xs text-slate-500 hover:text-red-700 px-1">Churn</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="py-10 text-center text-slate-400">
+            No clients yet. Add one above or close a deal in <a href="/ui/deals" class="underline" style="color:var(--accent)">Deals</a>.
+          </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel p-5 text-sm">
+    <div class="font-semibold mb-1">How status works</div>
+    <p class="text-slate-700">
+      Status is a <b>read-only computed view</b> over
+      <code class="text-xs bg-stone-100 px-1 rounded">customer_record.relationship_health_status</code>
+      — no new table, just a derived label. A client becomes <b>Inactive</b> after {{ inactivity_days }} days
+      with no billed activity, and <b>New customer</b> for its first {{ new_customer_days }} days.
+      The same badge is reused on Opportunities, Business 360, and the Dialer Board —
+      if someone here is also showing up as a "lead," the badge stops a rep from
+      re-pitching a customer you already have.
+    </p>
+  </div>
+</div>
+{% endblock %}

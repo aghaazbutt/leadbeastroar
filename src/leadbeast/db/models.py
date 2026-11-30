@@ -87,6 +87,15 @@ class DraftStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+class ClientStatus(str, enum.Enum):
+    """v3.7 §s_client — derived read-only status of a business linked to a
+    customer_record. The badge appears on Opportunities, Business 360 and
+    the Dialer. See `client_status(business_id)` below for derivation."""
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    NEW_CUSTOMER = "new_customer"
+
+
 class LaunchStatus(str, enum.Enum):
     """M17 Launch Lab lifecycle."""
     PLANNING = "planning"      # defining targets
@@ -568,6 +577,52 @@ class Deal(Base):
 
     business: Mapped[Business] = relationship()
     campaign: Mapped[Campaign | None] = relationship()
+
+
+# --- Client Directory (v3.7 M11) ---------------------------------------
+
+
+class CustomerRecord(Base):
+    """v3.7 M11 — won-deal relationship record. One per customer business.
+    Populated by M19 Client Seed Import, by M11 on a closed-won deal, or
+    by an operator-confirmed fuzzy match. Status is derived at read time
+    from `relationship_health_status` + the dates — never cached as a
+    separate column (so there is no stale badge drift, §s_client)."""
+
+    __tablename__ = "customer_record"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid7)
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business.id"), nullable=False, unique=True, index=True
+    )
+    account_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    service_bought: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    value_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # relationship.health_status per §s_client — the read-only status badge
+    # is derived from this + dates.
+    relationship_health_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="delivering"
+    )
+    churn_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    won_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_renewal_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    documents: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    expansion_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    business: Mapped[Business] = relationship()
 
 
 class ConversationMessage(Base):

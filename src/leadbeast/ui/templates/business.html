@@ -56,6 +56,15 @@
         {% if snap and snap.lead_class.value == 'A' %}
           <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800">Invisible</span>
         {% endif %}
+        {% if client_info %}
+          {% if client_info.status == 'active' %}
+            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-emerald-100 text-emerald-800">● Active client</span>
+          {% elif client_info.status == 'inactive' %}
+            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-red-100 text-red-800">● Inactive client</span>
+          {% elif client_info.status == 'new_customer' %}
+            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800">● New customer</span>
+          {% endif %}
+        {% endif %}
       </div>
       <div class="text-sm text-slate-500 mt-1">
         {% if biz.city %}{{ biz.city }}{% endif %}{% if biz.region %}, {{ biz.region }}{% endif %}
@@ -258,6 +267,43 @@
 
     <!-- RIGHT RAIL ==================================================== -->
     <div class="space-y-4">
+
+      <!-- v3.7 §s_client — Client Directory side panel -->
+      {% if client_info %}
+      <div class="panel p-5"
+           style="border-color:
+             {% if client_info.status == 'active' %}#10b981
+             {% elif client_info.status == 'inactive' %}#dc2626
+             {% else %}#6366f1{% endif %};
+             border-width: 2px">
+        <div class="flex items-center justify-between">
+          <div class="font-semibold">Client Directory</div>
+          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                style="background:#1e293b;color:#fff">NEW in v3.7</span>
+        </div>
+        <div class="mt-2 text-sm">
+          {% if client_info.status == 'active' %}
+            <span class="font-medium" style="color:#047857">● Active</span>
+            — {{ client_info.account_name }}
+          {% elif client_info.status == 'inactive' %}
+            <span class="font-medium text-red-700">● Inactive</span>
+            {% if client_info.last_activity_days %} · since {{ client_info.last_activity_days }} days{% endif %}
+          {% elif client_info.status == 'new_customer' %}
+            <span class="font-medium text-indigo-700">● New customer</span>
+            — won {{ client_info.days_since_won }} days ago
+          {% endif %}
+        </div>
+        <div class="text-xs text-slate-500 mt-2 leading-relaxed">
+          Read-only view of
+          <code class="text-[11px]">customer_record.relationship.health_status</code>
+          — the same status badge shown on Opportunities and the Dialer
+          Board, so nobody re-pitches a customer you already have.
+        </div>
+        <a href="/ui/clients" class="block mt-3 text-sm hover:underline" style="color:var(--accent)">
+          Open in Client Directory →
+        </a>
+      </div>
+      {% endif %}
 
       <!-- Is it worth the price? -->
       {% if payback_range %}

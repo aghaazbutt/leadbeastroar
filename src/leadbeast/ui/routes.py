@@ -36,9 +36,11 @@ from leadbeast.db.models import (
     CallTask,
     CallTaskStatus,
     Campaign,
+    ClientStatus,
     Confidence,
     ConversationDirection,
     ConversationMessage,
+    CustomerRecord,
     Deal,
     DealStage,
     Draft,
@@ -53,6 +55,13 @@ from leadbeast.db.models import (
     PanicAlertStatus,
     PanicWatch,
     ScoreSnapshot,
+)
+from leadbeast.clients import (
+    INACTIVITY_WINDOW_DAYS,
+    NEW_CUSTOMER_WINDOW_DAYS,
+    client_status_for_record,
+    status_for_business,
+    status_map_for_businesses,
 )
 from leadbeast.panic import evaluate_watch, evaluate_all_watches
 
@@ -225,6 +234,11 @@ def opportunities(
         or 0
     )
 
+    # v3.7 §s_client — look up client-status badges in bulk for the rows we're
+    # about to render. Businesses without a customer_record get no badge.
+    cs_map = status_map_for_businesses(session, [b.id for b, _ in rows])
+    new_customer_count = sum(1 for st in cs_map.values() if st == ClientStatus.NEW_CUSTOMER)
+
     opps = []
     for biz, snap in rows:
         opps.append(
@@ -241,6 +255,7 @@ def opportunities(
                 "confidence": snap.confidence.value if snap else None,
                 "sub_scores": snap.sub_scores if snap else None,
                 "reasons": snap.reasons if snap else None,
+                "client_status": cs_map.get(biz.id).value if cs_map.get(biz.id) else None,
             }
         )
 
@@ -263,6 +278,7 @@ def opportunities(
                 "class_ab": class_ab,
                 "pending": pending_count,
                 "replies_7d": replies_7d,
+                "new_customers_30d": new_customer_count,
             },
             "highlight": highlight,
             "pending_count": pending_count,
@@ -563,6 +579,29 @@ def business_detail(
         ),
     }
 
+    # v3.7 §s_client — fetch the customer_record + derived status for the
+    # right-rail Client Directory side panel (also drives the header chip).
+    cr = session.execute(
+        select(CustomerRecord).where(CustomerRecord.business_id == business_id)
+    ).scalar_one_or_none()
+    client_info: dict[str, object] | None = None
+    if cr is not None:
+        st = client_status_for_record(cr)
+        now = datetime.now(UTC)
+        days_since_won = (now - cr.won_at).days
+        last_act_days = None
+        if cr.last_activity_at is not None:
+            last_act_days = (now - cr.last_activity_at).days
+        client_info = {
+            "status": st.value,
+            "account_name": cr.account_name,
+            "service_bought": cr.service_bought,
+            "value_usd": f"${cr.value_cents / 100:,.0f}" if cr.value_cents else "—",
+            "days_since_won": days_since_won,
+            "last_activity_days": last_act_days,
+            "next_renewal_date": cr.next_renewal_date,
+        }
+
     return _TEMPLATES.TemplateResponse(
         request,
         "business.html",
@@ -582,6 +621,7 @@ def business_detail(
             "checks": checks,
             "operating_style": operating_style,
             "mkt_tools": mkt_tools,
+            "client_info": client_info,
             "nav_active": "opportunities",
         },
     )
@@ -2326,6 +2366,134 @@ def deals_delete(
     session.delete(deal)
     session.commit()
     return RedirectResponse(url="/ui/deals", status_code=303)
+
+
+# --- v3.7 Client Directory (M11, §s_client) ---------------------------
+
+
+@router.get("/clients", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def clients(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    status: str | None = None,
+) -> HTMLResponse:
+    """v3.7 M11 — Client Directory. Filterable table over customer_record
+    with the derived status badge used everywhere else in the product."""
+    rows = list(
+        session.execute(
+            select(CustomerRecord, Business)
+            .join(Business, Business.id == CustomerRecord.business_id)
+            .order_by(CustomerRecord.won_at.desc())
+        ).all()
+    )
+
+    items: list[dict[str, object]] = []
+    counts = {s.value: 0 for s in ClientStatus}
+    for cr, biz in rows:
+        st = client_status_for_record(cr)
+        counts[st.value] += 1
+        items.append({
+            "id": str(cr.id),
+            "business_id": str(biz.id),
+            "business_name": biz.name,
+            "city": biz.city,
+            "region": biz.region,
+            "status": st.value,
+            "service": cr.service_bought or "—",
+            "value_usd": f"${cr.value_cents / 100:,.0f}" if cr.value_cents else "—",
+            "won_at": cr.won_at,
+            "last_activity_at": cr.last_activity_at,
+            "next_renewal_date": cr.next_renewal_date,
+        })
+
+    # Optional filter
+    if status in {s.value for s in ClientStatus}:
+        items = [i for i in items if i["status"] == status]
+
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "clients.html",
+        {
+            "nav_active": "clients",
+            "items": items,
+            "counts": counts,
+            "active_filter": status,
+            "new_customer_days": NEW_CUSTOMER_WINDOW_DAYS,
+            "inactivity_days": INACTIVITY_WINDOW_DAYS,
+        },
+    )
+
+
+@router.post("/clients/create", dependencies=[UiAuthDep])
+def clients_create(
+    session: Annotated[Session, SessDep],
+    business_id: Annotated[str, Form()],
+    account_name: Annotated[str, Form()],
+    service_bought: Annotated[str, Form()] = "",
+    value_usd: Annotated[str, Form()] = "0",
+    won_days_ago: Annotated[int, Form()] = 0,
+) -> RedirectResponse:
+    try:
+        bid = uuid.UUID(business_id)
+    except (ValueError, TypeError):
+        return RedirectResponse(url="/ui/clients?err=bad_biz", status_code=303)
+    biz = session.get(Business, bid)
+    if biz is None:
+        return RedirectResponse(url="/ui/clients?err=no_biz", status_code=303)
+    existing = session.execute(
+        select(CustomerRecord).where(CustomerRecord.business_id == bid)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return RedirectResponse(url="/ui/clients?err=duplicate", status_code=303)
+    try:
+        value_cents = int(round(float(value_usd) * 100))
+    except (TypeError, ValueError):
+        value_cents = 0
+    from datetime import timedelta as _td
+    won_at = datetime.now(UTC) - _td(days=max(0, won_days_ago))
+    cr = CustomerRecord(
+        business_id=bid,
+        account_name=account_name.strip() or biz.name,
+        service_bought=service_bought.strip() or None,
+        value_cents=max(0, value_cents),
+        relationship_health_status="delivering",
+        won_at=won_at,
+        last_activity_at=won_at,
+    )
+    session.add(cr)
+    session.commit()
+    return RedirectResponse(url=f"/ui/clients?created={cr.id}", status_code=303)
+
+
+@router.post("/clients/{client_id}/reopen", dependencies=[UiAuthDep])
+def clients_reopen(
+    client_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    cr = session.get(CustomerRecord, client_id)
+    if cr is None:
+        raise HTTPException(status_code=404, detail="client not found")
+    cr.churn_reason = None
+    cr.relationship_health_status = "delivering"
+    cr.last_activity_at = datetime.now(UTC)
+    session.add(cr)
+    session.commit()
+    return RedirectResponse(url="/ui/clients?reopened=1", status_code=303)
+
+
+@router.post("/clients/{client_id}/churn", dependencies=[UiAuthDep])
+def clients_churn(
+    client_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    reason: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    cr = session.get(CustomerRecord, client_id)
+    if cr is None:
+        raise HTTPException(status_code=404, detail="client not found")
+    cr.churn_reason = (reason or "").strip() or "manual churn"
+    cr.relationship_health_status = "churned"
+    session.add(cr)
+    session.commit()
+    return RedirectResponse(url="/ui/clients?churned=1", status_code=303)
 
 
 # --- M8 Customer Directory + Expansion ---------------------------------
