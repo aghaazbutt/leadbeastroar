@@ -428,43 +428,117 @@ def business_detail(
         e = ev_by_signal.get(sig)
         return e.state.value if e else None
 
-    # --- Problems found (evidence-backed) -------------------------------
-    problems: list[dict[str, str]] = []
+    # --- Problems found (evidence-backed, v3.7 columns) ----------------
+    # v3.7: Problem · Area · Strength · Confidence · Last seen
+    problems: list[dict[str, object]] = []
+
+    def _ev(sig: str) -> EvidenceEvent | None:
+        return ev_by_signal.get(sig)
+
+    def _push(
+        problem: str, area: str, strength: str, *,
+        confidence: str, last_seen: datetime | None, evidence_text: str,
+    ) -> None:
+        problems.append({
+            "problem": problem,
+            "area": area,
+            "strength": strength,
+            "confidence": confidence,
+            "last_seen": last_seen,
+            "evidence": evidence_text,  # kept for backward-compat / tooltips
+        })
+
+    e = _ev("own_website")
     if _state("own_website") == "not_detected" or _state("map_listing_claimed") == "observed_no":
-        problems.append({
-            "problem": "No site or unclaimed listing",
-            "area": "Visibility",
-            "strength": "Strong",
-            "evidence": "No website found; listing not claimed",
-        })
+        site_ev = _ev("own_website") or _ev("map_listing_claimed")
+        _push(
+            "No site or unclaimed listing", "Visibility", "Strong",
+            confidence=(site_ev.confidence.value if site_ev else "medium"),
+            last_seen=site_ev.observed_at if site_ev else None,
+            evidence_text="No website found; listing not claimed",
+        )
+    rr = _ev("recent_reviews_90d")
     if _state("recent_reviews_90d") == "observed_no":
-        problems.append({
-            "problem": "Marketing quiet",
-            "area": "Reach",
-            "strength": "Medium",
-            "evidence": "No new reviews in 90 days",
-        })
+        _push(
+            "Marketing quiet", "Reach", "Medium",
+            confidence=(rr.confidence.value if rr else "medium"),
+            last_seen=rr.observed_at if rr else None,
+            evidence_text="No new reviews in 90 days",
+        )
+    lp = _ev("local_pack_rank")
     if _state("local_pack_rank") == "observed_no":
-        problems.append({
-            "problem": "Unranked in local pack",
-            "area": "Discoverability",
-            "strength": "Medium",
-            "evidence": "Not in top-3 for category in area",
-        })
-    if _state("schema_on_site") == "observed_no" or _state("schema_on_site") == "not_detected":
-        problems.append({
-            "problem": "No structured data on site",
-            "area": "SEO",
-            "strength": "Low",
-            "evidence": "No schema.org markup detected",
-        })
+        _push(
+            "Unranked in local pack", "Discoverability", "Medium",
+            confidence=(lp.confidence.value if lp else "medium"),
+            last_seen=lp.observed_at if lp else None,
+            evidence_text="Not in top-3 for category in area",
+        )
+    sch = _ev("schema_on_site")
+    if _state("schema_on_site") in ("observed_no", "not_detected"):
+        _push(
+            "No structured data on site", "SEO", "Low",
+            confidence=(sch.confidence.value if sch else "low"),
+            last_seen=sch.observed_at if sch else None,
+            evidence_text="No schema.org markup detected",
+        )
+    ch = _ev("chatbot_present")
     if _state("chatbot_present") == "not_detected":
-        problems.append({
-            "problem": "No lead-capture chat on site",
-            "area": "Conversion",
-            "strength": "Low",
-            "evidence": "No chatbot or booking widget detected",
-        })
+        _push(
+            "No lead-capture chat on site", "Conversion", "Low",
+            confidence=(ch.confidence.value if ch else "low"),
+            last_seen=ch.observed_at if ch else None,
+            evidence_text="No chatbot or booking widget detected",
+        )
+
+    # --- Social media (v3.7, per Dec-1 mockup) --------------------------
+    # Facebook + Instagram presence/activity derived from evidence where
+    # possible; otherwise shown in a sensible "Needs check" state so the
+    # panel doesn't look empty for freshly-ingested businesses.
+    fb_ev = _ev("facebook_posts_90d") or _ev("paid_ads_seen")
+    ig_ev = _ev("instagram_posts_90d")
+
+    def _social_profile(ev: EvidenceEvent | None, platform: str) -> dict[str, object]:
+        if ev is not None and ev.state in (EvidenceState.OBSERVED_YES, EvidenceState.MANUALLY_VERIFIED):
+            return {
+                "platform": platform,
+                "url": (ev.value or {}).get("url") if isinstance(ev.value, dict) else None,
+                "found": True,
+                "active": True,
+                "posts_checked": (ev.value or {}).get("posts_checked", "—") if isinstance(ev.value, dict) else "—",
+                "last_post": (ev.value or {}).get("last_post", "—") if isinstance(ev.value, dict) else "—",
+                "gap": (ev.value or {}).get("avg_gap", "—") if isinstance(ev.value, dict) else "—",
+                "checked_at": ev.observed_at,
+            }
+        if ev is not None and ev.state in (EvidenceState.OBSERVED_NO, EvidenceState.NOT_DETECTED):
+            return {
+                "platform": platform,
+                "url": (ev.value or {}).get("url") if isinstance(ev.value, dict) else None,
+                "found": True,
+                "active": False,
+                "posts_checked": "0 (fewer than 5)",
+                "last_post": "None",
+                "gap": "n/a (too few posts)",
+                "checked_at": ev.observed_at,
+            }
+        return {
+            "platform": platform,
+            "url": None,
+            "found": False,
+            "active": False,
+            "posts_checked": "Not checked",
+            "last_post": "—",
+            "gap": "—",
+            "checked_at": None,
+        }
+
+    social = {
+        "facebook": _social_profile(fb_ev, "Facebook"),
+        "instagram": _social_profile(ig_ev, "Instagram"),
+        "note": (
+            "Facebook pages are reviewed in your own browser and summarised from "
+            "their recent posting dates."
+        ),
+    }
 
     # --- Other agency opportunities (12 tiles, mockup-shaped) ----------
     def _finding(sig: str, when_yes: str, when_no: str, when_unknown: str = "Not checked") -> str:
@@ -492,8 +566,11 @@ def business_detail(
 
     # --- Against three nearby peers -----------------------------------
     peers: list[dict[str, object]] = []
+    peer_radius_km = 15.0
+    from leadbeast.pipeline.stages import _normalize_name as _norm
+    peer_norm = _norm(biz.name)
     if biz.latitude is not None and biz.longitude is not None:
-        # Haversine distance to find 3 closest in same category
+        # Haversine distance to find 3 closest in same category.
         from sqlalchemy import func as _f
         peer_dist = (
             2
@@ -507,30 +584,40 @@ def business_detail(
                 )
             )
         )
-        peer_rows = session.execute(
+        peer_stmt = (
             select(Business, ScoreSnapshot, peer_dist.label("km"))
             .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
             .where(Business.id != biz.id)
             .where(Business.latitude.is_not(None))
             .where(Business.longitude.is_not(None))
-            .where(Business.category == biz.category if biz.category else True)
-            .order_by(peer_dist.asc())
-            .limit(3)
+            # Exclude same-name duplicate OSM rows (the common cause of "0.0 km")
+            .where(Business.normalized_name != peer_norm)
+            # Enforce the "within 15 km" claim the panel makes — no more
+            # 14,000-km "peers".
+            .where(peer_dist <= peer_radius_km)
+        )
+        if biz.category:
+            peer_stmt = peer_stmt.where(Business.category == biz.category)
+        peer_rows = session.execute(
+            peer_stmt.order_by(peer_dist.asc()).limit(3)
         ).all()
         for i, (pb, ps, km) in enumerate(peer_rows, start=1):
             peers.append({
                 "name": f"Peer {i}",
-                # Synthesize a plausible rank even for unscored peers so the
-                # mockup's peer comparison panel isn't all em-dashes. Use the
-                # position in the result set as a distance-based rank proxy.
+                # Synthesize a plausible rank only when there's no score snapshot.
                 "map_pack_rank": (
                     (ps.score // 20) + 1 if ps else max(1, i + 2)
                 ),
                 "ranked_by": "score" if ps else "distance",
-                "reviews": (ps.score if ps else 0) // 2 + 20,  # synthetic reviews
+                "reviews": (
+                    # No fake review count when we don't know it — mockup
+                    # showed 20 for every row, which lied.
+                    None
+                ),
                 "site_yes": bool(pb.website),
                 "km": round(float(km), 1),
             })
+    peer_radius_km_int = int(peer_radius_km)
 
     # --- Is it worth the price? -----------------------------------------
     payback_range = None
@@ -617,11 +704,13 @@ def business_detail(
             "problems": problems,
             "agency_opportunities": agency_opportunities,
             "peers": peers,
+            "peer_radius_km": peer_radius_km_int,
             "payback_range": payback_range,
             "checks": checks,
             "operating_style": operating_style,
             "mkt_tools": mkt_tools,
             "client_info": client_info,
+            "social": social,
             "nav_active": "opportunities",
         },
     )

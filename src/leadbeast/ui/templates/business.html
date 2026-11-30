@@ -172,43 +172,50 @@
       </div>
 
       <!-- Against three nearby peers -->
-      {% if peers %}
       <div class="panel p-5">
         <div class="flex items-center justify-between mb-3">
           <h2 class="font-semibold">Against three nearby peers</h2>
-          <span class="text-xs text-slate-500">Same trade, within 15 km</span>
+          <span class="text-xs text-slate-500">Same trade, within {{ peer_radius_km }} km</span>
         </div>
-        <div class="grid grid-cols-4 gap-3">
-          <div class="rounded border-2 px-3 py-2 bg-emerald-50/40" style="border-color:var(--accent)">
-            <div class="font-semibold text-sm">{{ biz.name.split(' ')[0] }}</div>
-            <div class="text-xs text-slate-500 mt-1">Map pack rank: {% if snap %}{{ (snap.score // 25) or 'not shown' }}{% else %}—{% endif %}</div>
-            <div class="text-xs text-slate-500">Reviews {{ 38 }} · Site: {{ 'yes' if biz.website else 'none' }}</div>
-          </div>
-          {% for p in peers %}
-            <div class="rounded border px-3 py-2" style="border-color:var(--line)">
-              <div class="font-semibold text-sm">{{ p.name }}</div>
-              <div class="text-xs text-slate-500 mt-1">
-                Map pack rank: {{ p.map_pack_rank }}
-                {% if p.ranked_by == 'distance' %}
-                  <span class="text-slate-400">(estimated · not scored)</span>
-                {% endif %}
-              </div>
-              <div class="text-xs text-slate-500">Reviews {{ p.reviews }} · Site: {{ 'yes' if p.site_yes else 'no' }} · {{ p.km }} km</div>
+        {% if peers %}
+          <div class="grid grid-cols-4 gap-3">
+            <div class="rounded border-2 px-3 py-2 bg-emerald-50/40" style="border-color:var(--accent)">
+              <div class="font-semibold text-sm">{{ biz.name.split(' ')[0] }}</div>
+              <div class="text-xs text-slate-500 mt-1">Map pack rank: {% if snap %}{{ (snap.score // 25) or 'not shown' }}{% else %}—{% endif %}</div>
+              <div class="text-xs text-slate-500">Site: {{ 'yes' if biz.website else 'none' }}</div>
             </div>
-          {% endfor %}
-        </div>
-        <p class="text-xs text-slate-500 mt-3">
-          {% if snap and snap.lead_class.value == 'A' %}
-            Similar review volume to the peers that rank, but no site and no claimed listing. That's the gap the audit report shows the owner.
-          {% else %}
-            Peers of similar size and category — baseline context for the recommended move.
-          {% endif %}
-        </p>
+            {% for p in peers %}
+              <div class="rounded border px-3 py-2" style="border-color:var(--line)">
+                <div class="font-semibold text-sm">{{ p.name }}</div>
+                <div class="text-xs text-slate-500 mt-1">
+                  Map pack rank: {{ p.map_pack_rank }}
+                  {% if p.ranked_by == 'distance' %}
+                    <span class="text-slate-400">(estimated · not scored)</span>
+                  {% endif %}
+                </div>
+                <div class="text-xs text-slate-500">
+                  Site: {{ 'yes' if p.site_yes else 'no' }} · {{ p.km }} km
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+          <p class="text-xs text-slate-500 mt-3">
+            {% if snap and snap.lead_class.value == 'A' %}
+              Similar footprint to the peers that rank, but no site and no claimed listing. That's the gap the audit report shows the owner.
+            {% else %}
+              Peers of similar size and category — baseline context for the recommended move.
+            {% endif %}
+          </p>
+        {% else %}
+          <div class="text-sm text-slate-500">
+            No same-trade peers within {{ peer_radius_km }} km in the database yet.
+            Open <a href="/ui/map" class="hover:underline" style="color:var(--accent)">Map targeting</a>
+            and ingest around this pin to populate the neighbourhood.
+          </div>
+        {% endif %}
       </div>
-      {% endif %}
 
-      <!-- Problems found -->
-      {% if problems %}
+      <!-- Problems found (v3.7: Problem · Area · Strength · Confidence · Last seen) -->
       <div class="panel">
         <div class="flex items-center justify-between px-5 py-3 border-b" style="border-color:var(--line)">
           <h2 class="font-semibold">Problems found</h2>
@@ -220,12 +227,14 @@
               <th class="py-2 pl-5">Problem</th>
               <th class="py-2">Area</th>
               <th class="py-2 w-28">Strength</th>
-              <th class="py-2 pr-5">Evidence</th>
+              <th class="py-2 w-32">Confidence</th>
+              <th class="py-2 pr-5">Last seen</th>
             </tr>
           </thead>
           <tbody>
             {% for p in problems %}
-              <tr class="border-b" style="border-color:var(--line)">
+              <tr class="border-b" style="border-color:var(--line)"
+                  title="{{ p.evidence }}">
                 <td class="py-2 pl-5 font-semibold">{{ p.problem }}</td>
                 <td class="py-2 text-slate-600">{{ p.area }}</td>
                 <td class="py-2">
@@ -237,7 +246,23 @@
                     <span class="text-xs rounded px-2 py-0.5 bg-violet-100 text-violet-800">{{ p.strength }}</span>
                   {% endif %}
                 </td>
-                <td class="py-2 pr-5 text-slate-700">{{ p.evidence }}</td>
+                <td class="py-2">
+                  <span class="text-xs rounded px-2 py-0.5
+                    {% if p.confidence == 'high' %}bg-emerald-100 text-emerald-800
+                    {% elif p.confidence == 'medium' %}bg-indigo-100 text-indigo-800
+                    {% else %}bg-stone-200 text-slate-700{% endif %}">
+                    {{ p.confidence|capitalize }}
+                  </span>
+                </td>
+                <td class="py-2 pr-5 text-slate-500">
+                  {% if p.last_seen %}{{ p.last_seen.strftime('%Y-%m-%d') }}{% else %}—{% endif %}
+                </td>
+              </tr>
+            {% else %}
+              <tr>
+                <td colspan="5" class="py-6 pl-5 text-slate-500 text-sm">
+                  No problems matched yet.
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -247,6 +272,65 @@
           — Listing shows fewer new reviews than 60 days ago (sample). This only affects queue order.
           It is not used in any message and does not make a Class A on its own.
         </div>
+      </div>
+
+      <!-- Social media (v3.7) -->
+      {% if social %}
+      <div class="panel p-5">
+        <div class="flex items-start justify-between mb-3">
+          <h2 class="font-semibold">Social media</h2>
+          {% if not social.facebook.active or not social.instagram.active %}
+            <span class="text-xs rounded px-2 py-0.5 bg-amber-100 text-amber-800">Not actively marketing</span>
+          {% endif %}
+        </div>
+        {# Platform row helper #}
+        {% macro social_row(p, icon_bg, label) -%}
+          <div class="flex items-start justify-between py-2 border-b" style="border-color:var(--line)">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center justify-center w-6 h-6 rounded text-white text-xs font-bold"
+                    style="background:{{ icon_bg }}">{{ label[:1] }}</span>
+              <div>
+                <div class="font-semibold text-sm">{{ label }}</div>
+                <div class="text-xs text-slate-500">
+                  {% if p.url %}<a href="{{ p.url }}" target="_blank" class="hover:underline" style="color:var(--accent)">{{ p.url[:60] }}</a>
+                  {% else %}None found{% endif %}
+                </div>
+              </div>
+            </div>
+            <div class="text-right text-xs">
+              {% if p.found and not p.active %}
+                <span class="rounded px-2 py-0.5 bg-amber-100 text-amber-800">Quiet</span>
+              {% elif p.active %}
+                <span class="rounded px-2 py-0.5 bg-emerald-100 text-emerald-800">Active</span>
+              {% else %}
+                <span class="rounded px-2 py-0.5 bg-stone-200 text-slate-700">Needs check</span>
+              {% endif %}
+              {% if p.checked_at %}
+                <div class="text-slate-400 mt-0.5">Checked {{ p.checked_at.strftime('%Y-%m-%d') }}</div>
+              {% endif %}
+            </div>
+          </div>
+        {%- endmacro %}
+        {{ social_row(social.facebook, '#1877f2', 'Facebook') }}
+        {{ social_row(social.instagram, '#e1306c', 'Instagram') }}
+
+        <div class="mt-4 grid grid-cols-2 gap-x-6 text-xs text-slate-600">
+          <div>
+            <div class="font-semibold text-slate-700 mb-1">Facebook posting</div>
+            <div class="flex justify-between py-0.5"><span>Last post</span><span>{{ social.facebook.last_post }}</span></div>
+            <div class="flex justify-between py-0.5"><span>Average gap between posts</span><span>{{ social.facebook.gap }}</span></div>
+            <div class="flex justify-between py-0.5"><span>Posts checked</span><span>{{ social.facebook.posts_checked }}</span></div>
+          </div>
+          <div>
+            <div class="font-semibold text-slate-700 mb-1">Instagram posting</div>
+            <div class="flex justify-between py-0.5"><span>Last post</span><span>{{ social.instagram.last_post }}</span></div>
+            <div class="flex justify-between py-0.5"><span>Average gap between posts</span><span>{{ social.instagram.gap }}</span></div>
+            <div class="flex justify-between py-0.5"><span>Posts checked</span><span>{{ social.instagram.posts_checked }}</span></div>
+          </div>
+        </div>
+        <p class="text-xs text-slate-500 mt-3">
+          {{ social.note }}
+        </p>
       </div>
       {% endif %}
 
