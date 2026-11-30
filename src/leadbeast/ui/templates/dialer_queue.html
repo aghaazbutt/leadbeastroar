@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block title %}Dialer Board · LeadBeast{% endblock %}
+{% block content %}
+<div class="p-6">
+  <!-- Header -->
+  <div class="flex items-start justify-between mb-2">
+    <div>
+      <h1 class="text-2xl font-semibold">Dialer Board</h1>
+      <p class="text-sm text-slate-500">
+        Everything about this business in one place — call, log the result, and move on.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <div class="text-sm text-slate-700 bg-stone-50 border rounded px-3 py-1" style="border-color:var(--line)">
+        Today's list: Local services, NY
+      </div>
+      <div class="text-sm font-medium bg-white border rounded px-3 py-1" style="border-color:var(--line)">
+        {% if current %}{{ current.position }} of {{ queue_size }} calls
+        {% else %}0 of {{ queue_size }} calls{% endif %}
+      </div>
+    </div>
+  </div>
+  <!-- Progress bar -->
+  <div class="h-1.5 rounded bg-stone-200 overflow-hidden mb-6">
+    {% set pct = (100 * done_today / (done_today + queue_size))|round if (done_today + queue_size) else 0 %}
+    <div class="h-full" style="width: {{ pct }}%; background:var(--accent)"></div>
+  </div>
+
+  {% if not current %}
+    <div class="panel p-10 text-center text-slate-500">
+      Queue is empty.
+      <form method="post" action="/ui/dialer/queue" class="inline">
+        <input type="hidden" name="limit" value="10">
+        <button class="btn-primary ml-2">Build a queue from top leads</button>
+      </form>
+      <div class="text-xs text-slate-400 mt-2">
+        or open <a class="underline" href="/ui/dialer" style="color:var(--accent)">the kanban view</a>.
+      </div>
+    </div>
+  {% else %}
+  <div class="grid grid-cols-4 gap-6">
+    <!-- Main console (3 of 4 cols) -->
+    <div class="col-span-3 space-y-5">
+
+      <!-- Business name card -->
+      <div class="panel p-5">
+        <div class="flex items-center gap-2 mb-2">
+          <h2 class="text-2xl font-semibold">{{ current.name }}</h2>
+          <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold text-white"
+                style="background:{{ current.heat_color }}">{{ current.heat_label }}</span>
+          <span class="rounded-full px-2 py-0.5 text-xs bg-stone-100 text-slate-700">Queued</span>
+          {% if current.client_status == 'active' %}
+            <span class="rounded-full px-2 py-0.5 text-xs bg-emerald-100 text-emerald-800">● Active client</span>
+          {% elif current.client_status == 'inactive' %}
+            <span class="rounded-full px-2 py-0.5 text-xs bg-red-100 text-red-800">● Inactive client</span>
+          {% elif current.client_status == 'new_customer' %}
+            <span class="rounded-full px-2 py-0.5 text-xs bg-indigo-100 text-indigo-800">● New customer</span>
+          {% endif %}
+        </div>
+
+        <div class="flex items-center gap-2 mb-3">
+          <a href="/ui/business/{{ current.business_id }}" class="btn-ghost">Open Business 360 report →</a>
+          {% if current.phone %}
+            <a href="tel:{{ current.phone }}" class="btn-primary">📞 Call {{ current.phone }}</a>
+          {% endif %}
+        </div>
+
+        <div class="text-sm text-slate-600 mb-3">
+          {% if current.category %}{{ current.category }}{% endif %}
+          {% if current.city %} · {{ current.city }}{% if current.region %}, {{ current.region }}{% endif %}{% endif %}
+        </div>
+        {% if current.address %}
+          <div class="text-sm text-slate-500 mb-3">{{ current.address }}</div>
+        {% endif %}
+
+        <!-- Quick actions row -->
+        <div class="flex items-center gap-2 flex-wrap text-xs">
+          <form method="post" action="/ui/dialer/queue/{{ current.task_id }}/star" class="inline">
+            <button class="rounded border px-2 py-1 bg-white hover:bg-stone-50" style="border-color:var(--line)">
+              {{ '★ Starred' if current.starred else '☆ Star this lead' }}
+            </button>
+          </form>
+          <form method="post" action="/ui/dialer/queue/{{ current.task_id }}/callback" class="inline">
+            <input type="hidden" name="when" value="tomorrow">
+            <button class="rounded border px-2 py-1 bg-white hover:bg-stone-50" style="border-color:var(--line)">Call back tomorrow</button>
+          </form>
+          <form method="post" action="/ui/dialer/queue/{{ current.task_id }}/callback" class="inline">
+            <input type="hidden" name="when" value="next_week">
+            <button class="rounded border px-2 py-1 bg-white hover:bg-stone-50" style="border-color:var(--line)">Call back next week</button>
+          </form>
+          <form method="post" action="/ui/dialer/queue/{{ current.task_id }}/callback" class="inline">
+            <input type="hidden" name="when" value="needs_text">
+            <button class="rounded border px-2 py-1 bg-white hover:bg-stone-50" style="border-color:var(--line)">Needs a text first</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Visibility status row -->
+      <div class="panel p-5">
+        <div class="font-semibold text-sm mb-1">Visibility status — this is what we're selling</div>
+        <div class="grid grid-cols-4 gap-3 mt-3">
+          {% for s in current.visibility_status %}
+            <div class="rounded border px-3 py-3" style="border-color:var(--line)">
+              <div class="text-[10px] uppercase tracking-wide text-slate-500">{{ s.label }}</div>
+              <div class="text-sm font-semibold mt-1
+                {% if s.tone == 'gap' %}text-amber-700
+                {% elif s.tone == 'ok' %}text-emerald-700
+                {% elif s.tone == 'soft' %}text-indigo-700
+                {% else %}text-slate-500{% endif %}">
+                {{ s.value }}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+        <div class="text-xs text-slate-500 mt-3">
+          Full detail, evidence and history for all four:
+          <a class="underline" href="/ui/business/{{ current.business_id }}" style="color:var(--accent)">open the Business 360 report</a>.
+        </div>
+      </div>
+
+      <!-- Business snapshot grid -->
+      <div class="panel p-5">
+        <div class="font-semibold text-sm mb-3">Business snapshot</div>
+        <div class="grid grid-cols-4 gap-3">
+          {% for tile in current.snapshot_tiles %}
+            <div class="rounded border px-3 py-2" style="border-color:var(--line)">
+              <div class="text-[10px] uppercase tracking-wide text-slate-500">{{ tile.label }}</div>
+              <div class="text-sm font-semibold mt-1">{{ tile.value }}</div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Recent activity -->
+      {% if current.recent_activity %}
+      <div class="panel p-5">
+        <div class="font-semibold text-sm mb-3">Recent activity</div>
+        <ul class="space-y-1.5 text-sm">
+          {% for a in current.recent_activity %}
+            <li class="flex items-start gap-2">
+              <span class="w-1.5 h-1.5 rounded-full mt-2" style="background:var(--accent)"></span>
+              <div>
+                <div>{{ a.label }}</div>
+                <div class="text-xs text-slate-400">{{ a.observed_at.strftime('%b %d, %Y') }}</div>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      <!-- Call history -->
+      <div class="panel p-5">
+        <div class="flex items-center justify-between mb-2">
+          <div class="font-semibold text-sm">Call history</div>
+          {% if not current.call_history %}
+            <span class="text-xs rounded px-2 py-0.5 bg-emerald-100 text-emerald-800">First call</span>
+          {% endif %}
+        </div>
+        {% if current.call_history %}
+          {% for h in current.call_history %}
+            <div class="text-sm">
+              <div class="text-xs text-slate-500">You · {{ h.at.strftime('%b %d, %Y') }}</div>
+              <div>Outcome: {{ h.outcome }}</div>
+              {% if h.note %}<div class="text-slate-700">{{ h.note }}</div>{% endif %}
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="text-xs text-slate-500">
+            Every call and its note lands here automatically — so the next caller
+            never repeats a conversation that already happened.
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- What to say -->
+      <div class="panel p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-semibold text-sm">What to say — written just for this call</div>
+          <div class="text-xs text-slate-500">Read it, don't recite it. Adjust to how they talk.</div>
+        </div>
+        <div class="space-y-3">
+          {% for step in current.script %}
+            <div class="rounded border px-3 py-2 bg-emerald-50/40" style="border-color:var(--line)">
+              <div class="text-[10px] uppercase tracking-wide text-slate-500 mb-1">{{ step.heading }}</div>
+              <div class="text-sm">{{ step.body }}</div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Outcome capture -->
+      <form method="post" action="/ui/dialer/queue/{{ current.task_id }}/record" class="panel p-5">
+        <div class="font-semibold text-sm mb-3">How did the call go?</div>
+        <div class="flex flex-wrap gap-2 mb-3">
+          {% for key, label in [
+            ('interested', 'Interested'),
+            ('call_back_later', 'Call back later'),
+            ('not_interested', 'Not interested'),
+            ('no_answer', 'No answer'),
+            ('wrong_number', 'Wrong number'),
+            ('do_not_call', 'Do not call'),
+          ] %}
+            <label class="rounded border px-3 py-1.5 text-sm bg-white hover:bg-stone-50 cursor-pointer has-[:checked]:bg-emerald-600 has-[:checked]:text-white has-[:checked]:border-emerald-700"
+                   style="border-color:var(--line)">
+              <input type="radio" name="outcome" value="{{ key }}" class="hidden" required>
+              {{ label }}
+            </label>
+          {% endfor %}
+        </div>
+        <textarea name="note" rows="2" placeholder="Quick note for this call (optional) — saved with the outcome and added to call history above for the next caller."
+                  class="w-full border border-slate-300 rounded px-3 py-2 text-sm">{{ current.note }}</textarea>
+        <button class="w-full btn-primary mt-3">Next lead →</button>
+      </form>
+
+    </div>
+
+    <!-- Right sidebar -->
+    <div class="col-span-1 space-y-5">
+      <div class="panel p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-semibold text-sm">Today's calling list</div>
+          <span class="text-xs text-slate-500">{{ queue_size }} left</span>
+        </div>
+        <div class="space-y-2">
+          {% for q in queue_sidebar %}
+            <a href="/ui/dialer/queue?task_id={{ q.task_id }}"
+               class="block rounded border px-3 py-2 hover:bg-stone-50
+                      {% if current and q.task_id == current.task_id %}bg-emerald-50/60{% endif %}"
+               style="border-color:var(--line)">
+              <div class="flex items-center justify-between">
+                <div class="min-w-0">
+                  <div class="text-sm font-medium truncate">{{ q.name }}</div>
+                  <div class="text-xs text-slate-500 truncate">{{ q.category }}{% if q.city %} · {{ q.city }}{% endif %}</div>
+                </div>
+                <span class="rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap"
+                      style="background:{{ q.heat_color }}">{{ q.heat_label }}</span>
+              </div>
+            </a>
+          {% else %}
+            <div class="text-xs text-slate-400">Empty — build a queue.</div>
+          {% endfor %}
+        </div>
+        <div class="text-[11px] text-slate-500 mt-3">
+          The list only has leads a person already approved. Nobody on the
+          do-not-call list ever appears here.
+        </div>
+      </div>
+
+      <div class="panel p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="font-semibold text-sm">My priority list</div>
+          <span class="text-xs text-slate-500">{{ starred_sidebar|length }} shortlisted</span>
+        </div>
+        {% if starred_sidebar %}
+          <div class="space-y-2">
+            {% for s in starred_sidebar %}
+              <a href="/ui/dialer/queue?task_id={{ s.task_id }}"
+                 class="block rounded border px-3 py-2 hover:bg-stone-50"
+                 style="border-color:var(--line)">
+                <div class="text-sm font-medium truncate">★ {{ s.name }}</div>
+                <div class="text-xs text-slate-500 truncate">{{ s.category }}</div>
+              </a>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="text-xs text-slate-500">
+            Star a business during the call to shortlist it here — nothing is
+            sent or scheduled, it just keeps the lead handy to come back to.
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -704,6 +704,12 @@ class CallTask(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # v3.7 §25 Dialer: operator-starred shortlist + scheduled callback.
+    starred: Mapped[bool] = mapped_column(nullable=False, default=False)
+    callback_due: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    needs_text_first: Mapped[bool] = mapped_column(nullable=False, default=False)
 
     __table_args__ = (
         UniqueConstraint("business_id", name="uq_call_task_business"),

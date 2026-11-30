@@ -1980,6 +1980,236 @@ def dialer_skip(
     return RedirectResponse(url="/ui/dialer", status_code=303)
 
 
+# --- v3.7 §25 Dialer Board: focused one-business-at-a-time console ---
+
+
+# Map the mockup's 6 outcome buttons to the enum + resulting task status.
+_DIALER_OUTCOME_MAP: dict[str, tuple[CallOutcome, CallTaskStatus]] = {
+    "interested":     (CallOutcome.CONNECTED, CallTaskStatus.COMPLETED),
+    "call_back_later":(CallOutcome.CALLBACK,  CallTaskStatus.QUEUED),
+    "not_interested": (CallOutcome.REJECTED,  CallTaskStatus.COMPLETED),
+    "no_answer":      (CallOutcome.NO_ANSWER, CallTaskStatus.QUEUED),
+    "wrong_number":   (CallOutcome.WRONG_NUMBER, CallTaskStatus.SKIPPED),
+    "do_not_call":    (CallOutcome.REJECTED,  CallTaskStatus.SKIPPED),
+}
+
+
+@router.get("/dialer/queue", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def dialer_queue_view(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    task_id: str | None = None,
+) -> HTMLResponse:
+    """v3.7 one-at-a-time call console.
+
+    Shows a single queued task + full context (visibility status,
+    snapshot, script, call history) + outcome buttons that move the
+    operator to the next lead."""
+    from leadbeast import dialer as dialer_helpers
+
+    # Today's calling list — QUEUED (or still-open callbacks) ordered by
+    # starred first, then priority desc.
+    queue_rows = list(
+        session.execute(
+            select(CallTask, Business, ScoreSnapshot)
+            .join(Business, Business.id == CallTask.business_id)
+            .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+            .where(CallTask.status.in_([CallTaskStatus.QUEUED, CallTaskStatus.IN_PROGRESS]))
+            .order_by(
+                CallTask.starred.desc(),
+                CallTask.priority.desc(),
+                CallTask.created_at.asc(),
+            )
+        ).all()
+    )
+
+    # Pick the task to show: explicit ?task_id=, else first in queue.
+    current: CallTask | None = None
+    current_biz: Business | None = None
+    current_snap: ScoreSnapshot | None = None
+    if task_id:
+        try:
+            tid = uuid.UUID(task_id)
+            for t, b, s in queue_rows:
+                if t.id == tid:
+                    current, current_biz, current_snap = t, b, s
+                    break
+        except (ValueError, TypeError):
+            pass
+    if current is None and queue_rows:
+        current, current_biz, current_snap = queue_rows[0]
+
+    done_today = int(
+        session.execute(
+            select(func.count(CallTask.id)).where(
+                CallTask.completed_at.is_not(None),
+                CallTask.completed_at >= datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0),
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    # Starred shortlist (independent of the current queue cursor).
+    starred_rows = list(
+        session.execute(
+            select(CallTask, Business, ScoreSnapshot)
+            .join(Business, Business.id == CallTask.business_id)
+            .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+            .where(CallTask.starred.is_(True))
+            .where(CallTask.status.in_([CallTaskStatus.QUEUED, CallTaskStatus.IN_PROGRESS]))
+            .limit(10)
+        ).all()
+    )
+
+    def _row_to_sidebar(t: CallTask, b: Business, s: ScoreSnapshot | None) -> dict[str, object]:
+        cls_letter = s.lead_class.value if s else None
+        heat_label_, heat_color = dialer_helpers.heat_label(cls_letter)
+        return {
+            "task_id": str(t.id),
+            "name": b.name,
+            "category": b.category or "",
+            "city": b.city or "",
+            "heat_label": heat_label_,
+            "heat_color": heat_color,
+            "starred": t.starred,
+        }
+
+    sidebar_queue = [_row_to_sidebar(t, b, s) for t, b, s in queue_rows]
+    sidebar_starred = [_row_to_sidebar(t, b, s) for t, b, s in starred_rows]
+
+    context: dict[str, object] = {
+        "nav_active": "dialer",
+        "queue_size": len(queue_rows),
+        "queue_sidebar": sidebar_queue,
+        "starred_sidebar": sidebar_starred,
+        "done_today": done_today,
+    }
+
+    if current is None or current_biz is None:
+        context["current"] = None
+        return _TEMPLATES.TemplateResponse(request, "dialer_queue.html", context)
+
+    # Where in the list are we?
+    try:
+        pos = next(i for i, (t, _, _) in enumerate(queue_rows) if t.id == current.id) + 1
+    except StopIteration:
+        pos = 1
+
+    evidence = list(
+        session.execute(
+            select(EvidenceEvent)
+            .where(EvidenceEvent.business_id == current_biz.id)
+            .order_by(EvidenceEvent.observed_at.desc())
+        ).scalars()
+    )
+
+    heat_label_, heat_color = dialer_helpers.heat_label(
+        current_snap.lead_class.value if current_snap else None
+    )
+    client_status = status_for_business(session, current_biz.id)
+
+    # Mark this task as in-progress if it's not already (so the mockup's
+    # progress bar reflects "I'm on this one").
+    if current.status != CallTaskStatus.IN_PROGRESS:
+        current.status = CallTaskStatus.IN_PROGRESS
+        session.add(current)
+        session.commit()
+
+    context["current"] = {
+        "task_id": str(current.id),
+        "business_id": str(current_biz.id),
+        "name": current_biz.name,
+        "phone": current_biz.phone or "",
+        "email": current_biz.email or "",
+        "website": current_biz.website or "",
+        "city": current_biz.city or "",
+        "region": current_biz.region or "",
+        "category": current_biz.category or "",
+        "address": current_biz.address or "",
+        "heat_label": heat_label_,
+        "heat_color": heat_color,
+        "lead_class": current_snap.lead_class.value if current_snap else None,
+        "score": current_snap.score if current_snap else None,
+        "client_status": client_status.value if client_status else None,
+        "starred": current.starred,
+        "note": current.note or "",
+        "visibility_status": dialer_helpers.visibility_status(evidence),
+        "snapshot_tiles": dialer_helpers.business_snapshot(
+            current_biz, current_snap, evidence
+        ),
+        "script": dialer_helpers.call_script(current_biz, current_snap),
+        "recent_activity": dialer_helpers.recent_activity(evidence),
+        "call_history": dialer_helpers.call_history(session, current_biz.id),
+        "position": pos,
+    }
+    return _TEMPLATES.TemplateResponse(request, "dialer_queue.html", context)
+
+
+@router.post("/dialer/queue/{task_id}/star", dependencies=[UiAuthDep])
+def dialer_queue_star(
+    task_id: uuid.UUID, session: Annotated[Session, SessDep]
+) -> RedirectResponse:
+    task = session.get(CallTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    task.starred = not task.starred
+    session.add(task)
+    session.commit()
+    return RedirectResponse(url=f"/ui/dialer/queue?task_id={task_id}", status_code=303)
+
+
+@router.post("/dialer/queue/{task_id}/callback", dependencies=[UiAuthDep])
+def dialer_queue_callback(
+    task_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    when: Annotated[str, Form()] = "tomorrow",
+) -> RedirectResponse:
+    """Schedule a callback (tomorrow / next_week / needs_text)."""
+    from datetime import timedelta
+
+    task = session.get(CallTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    now = datetime.now(UTC)
+    if when == "tomorrow":
+        task.callback_due = now + timedelta(days=1)
+    elif when == "next_week":
+        task.callback_due = now + timedelta(days=7)
+    elif when == "needs_text":
+        task.needs_text_first = True
+    task.status = CallTaskStatus.QUEUED
+    session.add(task)
+    session.commit()
+    return RedirectResponse(url="/ui/dialer/queue", status_code=303)
+
+
+@router.post("/dialer/queue/{task_id}/record", dependencies=[UiAuthDep])
+def dialer_queue_record(
+    task_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    outcome: Annotated[str, Form()],
+    note: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    """Record outcome + auto-advance to next lead."""
+    task = session.get(CallTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    pair = _DIALER_OUTCOME_MAP.get(outcome)
+    if pair is None:
+        return RedirectResponse(url="/ui/dialer/queue?err=bad_outcome", status_code=303)
+    call_outcome, new_status = pair
+    task.outcome = call_outcome
+    task.note = (note or "").strip() or None
+    task.status = new_status
+    if new_status != CallTaskStatus.QUEUED:
+        task.completed_at = datetime.now(UTC)
+    # If "do_not_call", also add a suppression intent — surfaced later when
+    # the DNC table lands.
+    session.add(task)
+    session.commit()
+    return RedirectResponse(url="/ui/dialer/queue", status_code=303)
+
+
 # --- M17 Launch Lab ----------------------------------------------------
 
 
