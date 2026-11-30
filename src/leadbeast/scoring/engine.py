@@ -8,6 +8,17 @@ Sub-scores are the four quadrants from the UI dossier:
     ability_to_pay  — operating indicators (website presence, employees, ad spend)
     timing          — recency signals (hiring, moved, new owner)
     reachability    — contact completeness
+
+v3.7 §26.6 "basic qualification gate" — four optional pre-score gates that
+exclude (demote to Class D) when ON and the business explicitly fails them:
+    franchise    — pack.gate_franchise   (ON/OFF, default OFF)
+    license      — pack.gate_license     (ON/OFF, default OFF)
+    review_count — pack.gate_review_count (ON/OFF) + pack.min_review_count
+    rating       — pack.gate_rating      (ON/OFF) + pack.min_rating
+
+The "unknown never fails" rule (v3.7 Class-A gate list, bullet 8) lives in
+_check_optional_gates — an UNKNOWN signal state never trips a gate, only an
+explicit observed_no does.
 """
 
 from __future__ import annotations
@@ -126,7 +137,18 @@ def score(
         composed += w * normalized
     final = max(0, min(100, round(composed)))
 
-    lead_class = _classify(final, hard_signals, unknown_signals)
+    # v3.7 §26.6 — optional qualification gates. When ON and explicitly failed,
+    # force the business to Class D with a gate-specific reason code before
+    # normal thresholds apply.
+    gate_failures = _check_optional_gates(resolved, pack_weights or {})
+    for gf in gate_failures:
+        reasons.append({"signal": gf["signal"], "state": "gate_failed",
+                        "gate": gf["gate"], "delta": 0, "source": "pack_gate"})
+
+    if gate_failures:
+        lead_class = LeadClass.D
+    else:
+        lead_class = _classify(final, hard_signals, unknown_signals)
     confidence = _confidence(hard_signals, ai_signals, unknown_signals, len(signal_map))
 
     evidence_hash = _hash(resolved)
@@ -139,6 +161,62 @@ def score(
         reasons=reasons,
         evidence_hash=evidence_hash,
     )
+
+
+def _check_optional_gates(
+    resolved: ResolvedState, pack_weights: dict[str, object]
+) -> list[dict[str, object]]:
+    """v3.7 §26.6 — check the four optional gates. Return list of failed ones.
+
+    Each gate:
+      - OFF by default; the pack turns it ON
+      - An UNKNOWN or missing signal state never fails the gate
+      - Only an explicit observed_no / value below threshold fails it
+    """
+    failures: list[dict[str, object]] = []
+
+    if _gate_on(pack_weights, "gate_franchise"):
+        fr = resolved.get("is_franchise")
+        if fr is not None and fr.state is EvidenceState.OBSERVED_YES:
+            failures.append({"gate": "franchise", "signal": "is_franchise"})
+
+    if _gate_on(pack_weights, "gate_license"):
+        lic = resolved.get("licence_active")
+        if lic is not None and lic.state is EvidenceState.OBSERVED_NO:
+            failures.append({"gate": "license", "signal": "licence_active"})
+
+    if _gate_on(pack_weights, "gate_review_count"):
+        rev = resolved.get("review_count")
+        min_count = _pack_int(pack_weights, "min_review_count", 20)
+        if rev is not None and rev.state is EvidenceState.OBSERVED_YES:
+            value = (rev.value or {}).get("count") if isinstance(rev.value, dict) else None
+            if isinstance(value, int) and value < min_count:
+                failures.append({"gate": "review_count", "signal": "review_count"})
+
+    if _gate_on(pack_weights, "gate_rating"):
+        rt = resolved.get("google_rating")
+        min_rating = _pack_float(pack_weights, "min_rating", 3.5)
+        if rt is not None and rt.state is EvidenceState.OBSERVED_YES:
+            value = (rt.value or {}).get("value") if isinstance(rt.value, dict) else None
+            if isinstance(value, (int, float)) and value < min_rating:
+                failures.append({"gate": "rating", "signal": "google_rating"})
+
+    return failures
+
+
+def _gate_on(pack_weights: dict[str, object], key: str) -> bool:
+    v = pack_weights.get(key)
+    return isinstance(v, bool) and v
+
+
+def _pack_int(pack_weights: dict[str, object], key: str, default: int) -> int:
+    v = pack_weights.get(key)
+    return int(v) if isinstance(v, (int, float)) else default
+
+
+def _pack_float(pack_weights: dict[str, object], key: str, default: float) -> float:
+    v = pack_weights.get(key)
+    return float(v) if isinstance(v, (int, float)) else default
 
 
 def _classify(final: int, hard: int, unknown: int) -> LeadClass:
