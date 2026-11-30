@@ -1375,6 +1375,11 @@ def panic(
                 "created_at": alert.created_at,
                 "score": snap.score if snap else None,
                 "lead_class": snap.lead_class.value if snap else None,
+                # v3.7 new fields
+                "event": alert.event,
+                "aspect": alert.aspect,
+                "pressure": alert.pressure,
+                "direction": alert.direction,
             }
         )
 
@@ -1388,6 +1393,8 @@ def panic(
             "category": w.category,
             "min_score": w.min_score,
             "lead_class_at_least": w.lead_class_at_least.value if w.lead_class_at_least else None,
+            "inactivity_threshold_days": w.inactivity_threshold_days,
+            "new_registration_watch": w.new_registration_watch,
             "last_evaluated_at": w.last_evaluated_at,
         }
         for w in watches
@@ -1420,12 +1427,24 @@ def panic_watch_create(
     category: Annotated[str | None, Form()] = None,
     min_score: Annotated[str | None, Form()] = None,
     lead_class_at_least: Annotated[str | None, Form()] = None,
+    # v3.7 new trigger controls (§s_panic)
+    inactivity_threshold_days: Annotated[str | None, Form()] = None,
+    new_registration_watch: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     def _clean(v: str | None) -> str | None:
         if v is None:
             return None
         s = v.strip()
         return s or None
+
+    def _int(v: str | None) -> int | None:
+        s = _clean(v)
+        if not s:
+            return None
+        try:
+            return int(s)
+        except ValueError:
+            return None
 
     lc: LeadClass | None = None
     lca = _clean(lead_class_at_least)
@@ -1434,13 +1453,6 @@ def panic_watch_create(
             lc = LeadClass(lca)
         except ValueError:
             lc = None
-    ms: int | None = None
-    mss = _clean(min_score)
-    if mss:
-        try:
-            ms = int(mss)
-        except ValueError:
-            ms = None
 
     watch = PanicWatch(
         name=name.strip(),
@@ -1448,8 +1460,10 @@ def panic_watch_create(
         city=_clean(city),
         region=_clean(region),
         category=_clean(category),
-        min_score=ms,
+        min_score=_int(min_score),
         lead_class_at_least=lc,
+        inactivity_threshold_days=_int(inactivity_threshold_days),
+        new_registration_watch=bool(_clean(new_registration_watch)),
     )
     session.add(watch)
     session.commit()

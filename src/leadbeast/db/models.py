@@ -457,6 +457,23 @@ class PanicWatch(Base):
     lead_class_at_least: Mapped[LeadClass | None] = mapped_column(
         Enum(LeadClass, name="lead_class"), nullable=True
     )
+    # v3.7 NEW — Trigger A, "gone quiet" dormancy (nullable: NULL = classic
+    # pressure-index-only behaviour, int N = also fire on N consecutive days
+    # with no activity; default when enabled is 14 days).
+    inactivity_threshold_days: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    # v3.7 NEW — Trigger B, "new registration, no digital presence".
+    # True = also fire on first-seen within 30 days + Class A visibility gap.
+    new_registration_watch: Mapped[bool] = mapped_column(
+        nullable=False, default=False
+    )
+    # v3.7 §18 hysteresis — the last pressure value that fired an alert for
+    # this watch; a re-fire needs the current value to have fallen ≥5 below
+    # this before rising past min_score again.
+    last_fired_pressure: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -479,6 +496,19 @@ class PanicAlert(Base):
         UUID(as_uuid=True), ForeignKey("business.id"), nullable=False, index=True
     )
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    # v3.7 §s_panic — which kind of trigger fired.
+    # "pressure"  : classic min_pressure crossing (unchanged)
+    # "inactivity": Trigger A — dormancy
+    # "new_trigger": Trigger B — new registration, no digital presence
+    event: Mapped[str] = mapped_column(String(32), nullable=False, default="pressure")
+    aspect: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pressure: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    direction: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # v3.7 §s_panic UNIQUE(watch_id, dedupe_key) prevents double alerts under
+    # concurrent evaluation. For "pressure" events this is watch_id+business_id;
+    # for "inactivity"/"new_trigger" it's business_id+event (so inactivity and
+    # new_trigger can co-exist on the same biz).
+    dedupe_key: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     status: Mapped[PanicAlertStatus] = mapped_column(
         Enum(PanicAlertStatus, name="panic_alert_status"),
         nullable=False,
@@ -490,7 +520,7 @@ class PanicAlert(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("watch_id", "business_id", name="uq_alert_watch_business"),
+        UniqueConstraint("watch_id", "dedupe_key", name="uq_alert_watch_dedupe"),
     )
 
 

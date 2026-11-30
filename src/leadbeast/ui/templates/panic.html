@@ -79,9 +79,14 @@
           <div class="px-4 py-3 border-b {% if a.status == 'new' %}bg-red-50/40{% endif %}" style="border-color:var(--line)">
             <div class="flex items-start justify-between">
               <div>
-                <div class="font-semibold">
+                <div class="font-semibold flex items-center gap-2 flex-wrap">
                   <a class="hover:underline" href="/ui/business/{{ a.business_id }}">{{ a.name }}</a>
                   <span class="text-slate-500 font-normal">· {{ a.city or '' }}{% if a.region %}, {{ a.region }}{% endif %}</span>
+                  {% if a.event == 'inactivity' %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800">NEW TRIGGER · GONE QUIET</span>
+                  {% elif a.event == 'new_trigger' %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-indigo-100 text-indigo-800">NEW TRIGGER · NEW REGISTRATION</span>
+                  {% endif %}
                 </div>
                 <div class="text-sm text-slate-600 mt-0.5">{{ a.reason }}</div>
                 <div class="text-xs text-slate-500 mt-1 flex items-center gap-2">
@@ -124,7 +129,21 @@
           {% for w in watches %}
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                <div class="font-medium truncate">{{ w.name }}</div>
+                <div class="font-medium truncate flex items-center gap-1">
+                  {{ w.name }}
+                  {% if w.inactivity_threshold_days %}
+                    <span class="text-[9px] rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800"
+                          title="Trigger A — gone-quiet dormancy, {{ w.inactivity_threshold_days }}d">
+                      GONE QUIET {{ w.inactivity_threshold_days }}d
+                    </span>
+                  {% endif %}
+                  {% if w.new_registration_watch %}
+                    <span class="text-[9px] rounded-full px-1.5 py-0.5 bg-indigo-100 text-indigo-800"
+                          title="Trigger B — new registration + Class A gap">
+                      NEW REG
+                    </span>
+                  {% endif %}
+                </div>
                 <div class="text-xs text-slate-500 truncate">
                   {{ w.category or 'any category' }}
                   {% if w.city %} · {{ w.city }}{% endif %}
@@ -173,6 +192,29 @@
                 {% for c in classes %}<option value="{{ c }}">≥ {{ c }}</option>{% endfor %}
               </select>
             </div>
+
+            <div class="pt-2 mt-2 border-t" style="border-color:var(--line)">
+              <div class="text-[11px] font-semibold text-slate-700 mb-1">
+                v3.7 triggers (optional)
+              </div>
+              <div class="text-xs text-slate-500 mb-2">
+                Both are ANDed with scope above. Leave empty for classic
+                pressure-only behaviour.
+              </div>
+              <div class="flex items-center gap-2 mb-2">
+                <label class="text-xs text-slate-700">Inactivity threshold</label>
+                <input name="inactivity_threshold_days" type="number" min="1" max="365"
+                       placeholder="14"
+                       class="w-16 text-xs border border-slate-300 rounded px-2 py-1">
+                <span class="text-xs text-slate-500">days</span>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" name="new_registration_watch" value="1"
+                       class="accent-emerald-700">
+                Also fire on new registration (30d) + Class A gap
+              </label>
+            </div>
+
             <button class="w-full bg-emerald-700 text-white rounded px-3 py-1.5 text-sm font-medium">Create watch</button>
           </form>
         </details>
