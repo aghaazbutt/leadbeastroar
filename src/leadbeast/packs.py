@@ -315,15 +315,17 @@ async def seed_demo_scores(session: Session) -> int:
         return 0
 
     # Deterministic spread: ~25% A, ~25% B, ~25% C, ~25% D.
+    # v3.7 thresholds (closes audit #1): A≥70, B 55-69, C 40-54, D<40.
+    # Sub-score maxima per v3.7 §10: Need 40 · Ability 30 · Timing 10 · Reach 20.
     spread = [
-        (LeadClass.A, Confidence.HIGH, 82, {"need": 34, "ability": 24, "timing": 7, "reachability": 17}),
-        (LeadClass.A, Confidence.HIGH, 78, {"need": 32, "ability": 22, "timing": 8, "reachability": 16}),
-        (LeadClass.B, Confidence.MEDIUM, 66, {"need": 24, "ability": 20, "timing": 6, "reachability": 16}),
-        (LeadClass.B, Confidence.MEDIUM, 61, {"need": 22, "ability": 19, "timing": 5, "reachability": 15}),
-        (LeadClass.C, Confidence.MEDIUM, 54, {"need": 18, "ability": 17, "timing": 5, "reachability": 14}),
-        (LeadClass.C, Confidence.LOW, 47, {"need": 15, "ability": 15, "timing": 4, "reachability": 13}),
-        (LeadClass.D, Confidence.LOW, 36, {"need": 10, "ability": 12, "timing": 3, "reachability": 11}),
-        (LeadClass.D, Confidence.LOW, 28, {"need": 8, "ability": 10, "timing": 2, "reachability": 8}),
+        (LeadClass.A, Confidence.HIGH,   82, {"need": 36, "ability": 26, "timing":  8, "reachability": 18}),
+        (LeadClass.A, Confidence.HIGH,   74, {"need": 33, "ability": 23, "timing":  7, "reachability": 16}),
+        (LeadClass.B, Confidence.MEDIUM, 67, {"need": 29, "ability": 22, "timing":  6, "reachability": 15}),
+        (LeadClass.B, Confidence.MEDIUM, 58, {"need": 24, "ability": 19, "timing":  5, "reachability": 14}),
+        (LeadClass.C, Confidence.MEDIUM, 51, {"need": 20, "ability": 17, "timing":  5, "reachability": 13}),
+        (LeadClass.C, Confidence.LOW,    42, {"need": 15, "ability": 15, "timing":  4, "reachability": 12}),
+        (LeadClass.D, Confidence.LOW,    36, {"need": 11, "ability": 12, "timing":  3, "reachability": 11}),
+        (LeadClass.D, Confidence.LOW,    28, {"need":  8, "ability": 10, "timing":  2, "reachability":  8}),
     ]
     reasons_by_class = {
         LeadClass.A: ["Invisible: no website found", "Listing not claimed", "Phone reachable"],

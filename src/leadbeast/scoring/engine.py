@@ -142,13 +142,21 @@ def score(
 
 
 def _classify(final: int, hard: int, unknown: int) -> LeadClass:
+    """v3.7 class thresholds (closes audit finding #1, §9 / §15.6):
+        A — Priority : score ≥ 70, all gates passed, coverage adequate (hard ≥ 3)
+        B — Develop  : score 55-69
+        C — Monitor  : score 40-54
+        D — Suppress : score < 40 or failed gate / excessive unknowns
+    Review (returned by caller when identity conflicts or very low coverage;
+    not a class here but the policy layer substitutes it before display).
+    """
     if unknown > 7:
         return LeadClass.D
-    if final >= 75 and hard >= 3:
+    if final >= 70 and hard >= 3:
         return LeadClass.A
     if final >= 55:
         return LeadClass.B
-    if final >= 35:
+    if final >= 40:
         return LeadClass.C
     return LeadClass.D
 
