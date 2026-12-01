@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}Guide · LeadBeast{% endblock %}
+{% block content %}
+<style>
+  .guide-wrap { max-width: 920px; margin: 0 auto; padding: 32px 24px; }
+  .guide-wrap h1 { font-size: 32px; font-weight: 700; margin-bottom: 8px; }
+  .guide-wrap .lede { color: #64748b; font-size: 15px; margin-bottom: 32px; max-width: 640px; }
+  .guide-wrap h2 { font-size: 20px; font-weight: 700; margin: 40px 0 12px; display: flex; align-items: center; gap: 10px; }
+  .guide-wrap h2 .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 50%; background: var(--accent);
+    color: #fff; font-size: 13px; font-weight: 700;
+  }
+  .guide-wrap h3 { font-size: 15px; font-weight: 600; margin: 20px 0 6px; }
+  .guide-wrap p { color: #334155; font-size: 14px; line-height: 1.65; margin-bottom: 10px; }
+  .guide-wrap .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+  .guide-wrap ol, .guide-wrap ul { padding-left: 24px; margin-bottom: 12px; }
+  .guide-wrap li { color: #334155; font-size: 14px; line-height: 1.7; }
+  .guide-wrap code { background: #f1f5f9; padding: 1px 6px; border-radius: 4px; font-size: 13px; color: #0f172a; }
+  .guide-wrap .diagram { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 20px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre; overflow-x: auto; color: #0f172a; margin: 14px 0; }
+  .guide-wrap table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 13px; }
+  .guide-wrap table th, .guide-wrap table td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  .guide-wrap table th { background: #f8fafc; font-weight: 600; color: #475569; }
+  .guide-wrap .tip { background: #ecfdf5; border-left: 4px solid #10b981; padding: 12px 16px; border-radius: 6px; margin: 12px 0; font-size: 13px; color: #065f46; }
+  .guide-wrap .warn { background: #fef3c7; border-left: 4px solid #d97706; padding: 12px 16px; border-radius: 6px; margin: 12px 0; font-size: 13px; color: #78350f; }
+  .guide-wrap .toc { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; margin-bottom: 32px; }
+  .guide-wrap .toc a { color: var(--accent); text-decoration: none; font-size: 13px; display: block; padding: 2px 0; }
+  .guide-wrap .toc a:hover { text-decoration: underline; }
+  .chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .chip-A, .chip-B, .chip-C, .chip-D { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
+  .chip-A { background: #d1fae5; color: #065f46; }
+  .chip-B { background: #dbeafe; color: #1e40af; }
+  .chip-C { background: #fef3c7; color: #78350f; }
+  .chip-D { background: #e2e8f0; color: #475569; }
+</style>
+
+<div class="guide-wrap">
+  <h1>LeadBeast — the operator's guide</h1>
+  <p class="lede">
+    How the app works, and how to run a full day on it. Reads top-to-bottom
+    in ~5 minutes. Last updated for the Google Maps + auto-pipeline build.
+  </p>
+
+  <div class="toc">
+    <b style="font-size:13px;color:#475569">Contents</b>
+    <a href="#overview">1 · What LeadBeast does</a>
+    <a href="#pipeline">2 · The 10-stage pipeline</a>
+    <a href="#first-run">3 · First run — a complete worked example</a>
+    <a href="#pages">4 · Every page explained</a>
+    <a href="#class-score">5 · How classes and scores are computed</a>
+    <a href="#dialer-vs-opp">6 · Dialer vs Opportunities</a>
+    <a href="#troubleshoot">7 · When things look wrong</a>
+    <a href="#clean">8 · Cleaning data safely</a>
+  </div>
+
+  <h2 id="overview"><span class="num">1</span>What LeadBeast does</h2>
+  <p>
+    LeadBeast is a single-operator lead-ops tool. You tell it what you sell
+    and roughly where. It pulls candidate businesses from free (OSM) and
+    paid (Google Places) sources, scores each one against the rules for
+    your offer, drafts a first-touch message, and hands you a ranked list
+    with a one-at-a-time dialer.
+  </p>
+  <div class="diagram">You sell visibility ──▶ Campaign (with Offer)
+                   │
+                   ▼
+            Map / CSV ──▶ Businesses ──▶ Detectors ──▶ Score ──▶ Draft
+                                                              │
+                                   Opportunities ◀────────────┤
+                                                              │
+                                               Dialer ◀───────┘</div>
+
+  <h2 id="pipeline"><span class="num">2</span>The 10-stage pipeline</h2>
+  <p>Every business runs through these stages. Stages after Resolve run on the background worker and are idempotent — rerunning is safe.</p>
+  <table>
+    <tr><th>Stage</th><th>What it does</th><th>Produced by</th></tr>
+    <tr><td><b>1 Collect</b></td><td>Pull records from a source</td><td>OSM / Google Places / CSV adapter</td></tr>
+    <tr><td><b>2 Resolve</b></td><td>Dedupe to one <code>business</code> row (oldest-wins on name clash)</td><td><code>resolve_business()</code></td></tr>
+    <tr><td><b>3 Vitality</b></td><td>Cheap liveness — kill candidates with no signal of being open</td><td>vitality detectors</td></tr>
+    <tr><td><b>4 Detect</b></td><td>Run every registered detector (website scan, social presence, reviews, ads, …) → <code>evidence_event</code> rows</td><td>21 detectors</td></tr>
+    <tr><td><b>5 Audit</b></td><td>Enforce product rule #12 (AI cites the span it used)</td><td>audit stage</td></tr>
+    <tr><td><b>6 Score</b></td><td>Fold evidence through the scoring engine → one <code>score_snapshot</code></td><td>scoring engine</td></tr>
+    <tr><td><b>7 Contact</b></td><td>Enrich with a human contact (stub in v1)</td><td>contact provider</td></tr>
+    <tr><td><b>8 Draft</b></td><td>LLM writes the first-touch message → PENDING <code>draft</code></td><td>Groq / Anthropic / Gemini</td></tr>
+    <tr><td><b>9 Approve</b></td><td>You click Approve on <code>/ui/approvals</code> or Business 360</td><td>you</td></tr>
+    <tr><td><b>10 Send</b></td><td>Draft leaves via SES / Listmonk / null channel</td><td>channel adapter</td></tr>
+  </table>
+  <div class="tip">
+    Ingest from the Map auto-queues detect → score → draft on the worker.
+    You don't press anything after "Ingest at this pin".
+  </div>
+
+  <h2 id="first-run"><span class="num">3</span>First run — a complete worked example</h2>
+  <ol>
+    <li>
+      <b>Create a campaign.</b> <a href="/ui/campaigns">Campaigns →</a> pick an offer card
+      (e.g. "Visibility Gap"), give the campaign a name like <code>la-demo</code>, hit <b>Next</b>.
+    </li>
+    <li>
+      <b>Add leads.</b> On the campaign row, click <b>+ Add leads</b>. The Map opens with
+      your campaign already pre-selected at the top.
+    </li>
+    <li>
+      <b>Pick a location.</b> Type in the address box ("Los Angeles, CA"),
+      pick a Google suggestion → pin drops → radius circle appears. Drag
+      the pin or move the radius slider to adjust.
+    </li>
+    <li>
+      <b>Ingest.</b> Scroll to the "Ingest at this pin" panel on the right,
+      pick source (default: OSM + Google Places merged, best data), click
+      <b>Ingest at this pin</b>. The scan runs on the background worker —
+      20–60 s typical for a 5–10 km radius.
+    </li>
+    <li>
+      <b>Watch Opportunities.</b> Click <b>Watch Opportunities →</b> in the
+      green banner. New rows appear as they finish detect+score+draft.
+    </li>
+    <li>
+      <b>Pick targets.</b> Filter to <span class="chip-A">A</span>
+      <span class="chip-B">B</span>. Click a row's name to open its
+      Business 360 report. Click the ○ circle to the left of the name
+      to preview that row on the right rail.
+    </li>
+    <li>
+      <b>Call.</b> Hit <b>Call Class A/B →</b> top right. The queue seeds
+      with top-scored A/B businesses and opens the one-at-a-time console.
+      Each call: open Business 360, dial the phone, mark the outcome
+      (connected / callback / voicemail / do-not-contact) → next.
+    </li>
+    <li>
+      <b>Approve the draft.</b> On Business 360 or <a href="/ui/approvals">Approvals</a>, read the
+      LLM-drafted opener. Edit → <b>Approve</b> → it moves to Send.
+    </li>
+  </ol>
+
+  <h2 id="pages"><span class="num">4</span>Every page explained</h2>
+
+  <h3>/ui/campaigns — Campaign Studio</h3>
+  <p>Where you define WHAT you sell. Each campaign has an attached <b>Offer</b> (fee + value range) and a <b>Pack</b> (which detectors run + which gates apply). Row actions: <b>+ Add leads</b> (→ Map), <b>Run pipeline</b> (force detect/score/draft on up to 50 unscored biz), <b>View</b> (→ Opportunities filtered to this campaign).</p>
+
+  <h3>/ui/map — Map targeting</h3>
+  <p>Google Maps with Places Autocomplete. Step 1 bar at the top picks the campaign. Click/drag the pin or type an address. Radius slider lives-updates the circle. The right rail shows businesses ALREADY in your DB within that radius; the ingest panel below pulls NEW businesses from OSM / Google Places.</p>
+  <div class="tip">
+    "Matching businesses near this pin" shows what's already in your DB.
+    If it's empty, it's not a bug — you haven't ingested that area yet.
+    Hit <b>Ingest at this pin</b> below.
+  </div>
+
+  <h3>/ui/opportunities — ranked lead list</h3>
+  <p>Every scored business, ranked by score. Tabs filter to Class A / B / C / D / Review. Campaign selector scopes to one campaign. Left dot (○/●) picks which business to preview on the right rail — the business name link opens Business 360 (deep view).</p>
+  <div class="chip-row">
+    <span class="chip-A">A</span><span style="font-size:12px">score ≥ 70 — Ready to approve</span>
+  </div>
+  <div class="chip-row">
+    <span class="chip-B">B</span><span style="font-size:12px">55–69 — Needs contact</span>
+  </div>
+  <div class="chip-row">
+    <span class="chip-C">C</span><span style="font-size:12px">40–54 — Nurture</span>
+  </div>
+  <div class="chip-row">
+    <span class="chip-D">D</span><span style="font-size:12px">&lt; 40 — Suppress</span>
+  </div>
+
+  <h3>/ui/business/&lt;id&gt; — Business 360</h3>
+  <p>Everything about one business: score + sub-scores, visibility panel (SEO/GMB/AEO/GEO), the 20-ish signal "Problems" table (what detectors saw), social media presence, peer comparison, draft preview + approve button.</p>
+
+  <h3>/ui/dialer/queue — the call console</h3>
+  <p>One business at a time. Big name + heat chip + phone button at the top, 4-step call script, outcome buttons at the bottom. Mark outcome → next card appears automatically.</p>
+
+  <h3>/ui/dialer — kanban view</h3>
+  <p>All queued/in-progress/completed CallTasks in columns. Bulk triage.</p>
+
+  <h3>/ui/approvals</h3>
+  <p>All PENDING drafts across every campaign. Approve → draft moves to SENT via the configured channel.</p>
+
+  <h3>/ui/deals /ui/launch /ui/customers /ui/clients</h3>
+  <p>After a lead converts: Deal (negotiation), Launch (delivery), Customer (post-sale), Client (status derived from activity: active / inactive / new customer).</p>
+
+  <h3>/ui/panic</h3>
+  <p>Watches that fire alerts when a monitored business's score drops below a threshold or stays silent too long. Three triggers: pressure (score drop), inactivity (no evidence update), new registration.</p>
+
+  <h3>/ui/reports</h3>
+  <p>Visibility report per business — HTML or PDF, same data as Business 360. Shareable with the prospect ("here's what we found about you").</p>
+
+  <h3>/ui/map, /ui/mis, /ui/market</h3>
+  <p>Market intelligence overviews: category penetration, pipeline health, win-rate by offer.</p>
+
+  <h2 id="class-score"><span class="num">5</span>How classes and scores are computed</h2>
+  <p>Score = Need + Ability + Timing + Reach, max 100.</p>
+  <table>
+    <tr><th>Axis</th><th>Max</th><th>What drives it</th></tr>
+    <tr><td><b>Need</b></td><td>40</td><td>Missing website, no schema, no analytics, not in AI overview, broken NAP, no chatbot…</td></tr>
+    <tr><td><b>Ability</b></td><td>30</td><td>Review volume (proxy for traffic + budget), rating, revenue signals</td></tr>
+    <tr><td><b>Timing</b></td><td>10</td><td>Recent branding changes, posting activity, new listings</td></tr>
+    <tr><td><b>Reach</b></td><td>20</td><td>Phone reachable, email valid, social active, listing claimed</td></tr>
+  </table>
+  <p>Classes from final score: <span class="chip-A">A ≥ 70</span> · <span class="chip-B">B 55–69</span> · <span class="chip-C">C 40–54</span> · <span class="chip-D">D &lt; 40</span>.</p>
+  <p>Optional gates (franchise / license / review-count / rating) can downgrade a score. "Unknown never fails" — a gate only triggers if the detector was confident the business failed, not if the data is missing.</p>
+
+  <h2 id="dialer-vs-opp"><span class="num">6</span>Dialer vs Opportunities</h2>
+  <table>
+    <tr><th></th><th>Opportunities</th><th>Dialer</th></tr>
+    <tr><td><b>Purpose</b></td><td>All scored leads, ranked</td><td>Today's calls, one at a time</td></tr>
+    <tr><td><b>Includes</b></td><td>Everything in DB with a score</td><td>Only CallTask rows you explicitly queued</td></tr>
+    <tr><td><b>Flow in</b></td><td>Automatic after ingest+score</td><td>Press <b>Call Class A/B</b> on Opportunities, or <b>Build queue</b> on /dialer/queue</td></tr>
+    <tr><td><b>Primary action</b></td><td>Preview / open Business 360</td><td>Dial the phone, mark outcome, advance</td></tr>
+  </table>
+
+  <h2 id="troubleshoot"><span class="num">7</span>When things look wrong</h2>
+  <h3>Opportunities is empty after ingest</h3>
+  <p>Open <a href="/ui/opportunities?show_unscored=1">Opportunities with <code>?show_unscored=1</code></a>. If businesses are there but unscored, the worker hasn't finished — wait 30–60 s. If they're missing entirely, the ingest itself failed — check the error banner on Map.</p>
+  <h3>Business 360 shows "Not checked" everywhere</h3>
+  <p>Detectors never ran on this biz. Open the campaign and click <b>Run pipeline</b> — it forces detect+score+draft on every unscored business in that campaign.</p>
+  <h3>Reports list and detail show different classes</h3>
+  <p>Fixed — both views now use the LATEST score snapshot per business. If you still see it, the detail link may point to a different biz than the list row.</p>
+  <h3>Map ingest redirect says "Ingest queued" but nothing lands</h3>
+  <p>Check the worker — the LA ingest typically takes 30–90 s for Places Details enrichment. Open <a href="/ui/opportunities">Opportunities</a> in a new tab, it'll show new rows as they pass through score.</p>
+
+  <h2 id="clean"><span class="num">8</span>Cleaning data safely</h2>
+  <p>Three levels, from narrow to nuclear. All of them live on the right rail of <a href="/ui/campaigns">/ui/campaigns</a>:</p>
+  <ul>
+    <li><b>Wipe seeded demo evidence</b> — deletes only rows marked <code>detector_version='vdemo-0.1'</code>. Real detector output stays. Lightest cleanup.</li>
+    <li><b>Nuke demo businesses (keep real data)</b> — deletes Amber Ridge Winery / Harbor Auto Repair / Pinewood Veterinary / etc. and the <code>Demo Visibility Gap</code> campaign. Real ingested businesses (<code>google_places</code>, <code>osm_overpass</code>) untouched.</li>
+    <li><b>Reset all operational data</b> — nuke everything: campaigns, businesses, evidence, drafts, deals, conversations. Keeps users, packs, offers. Only if you really mean it.</li>
+  </ul>
+  <div class="warn">
+    After a wipe, Procrastinate may still hold queued jobs referencing the
+    now-missing business_ids. The worker will log <code>stage.skip.business_missing</code>
+    for each and move on — it's not a crash.
+  </div>
+
+  <p style="margin-top: 48px; color:#94a3b8; font-size:12px; text-align:center">
+    Questions, improvements: open an issue or edit this page at
+    <code>src/leadbeast/ui/templates/guide.html</code>.
+  </p>
+</div>
+{% endblock %}

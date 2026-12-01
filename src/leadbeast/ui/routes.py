@@ -3384,6 +3384,14 @@ def _journey_state(
     }
 
 
+@router.get("/guide", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def guide(request: Request) -> HTMLResponse:
+    """Operator how-to and how-it-works guide."""
+    return _TEMPLATES.TemplateResponse(
+        request, "guide.html", {"nav_active": "guide"}
+    )
+
+
 @router.get("/flow", response_class=HTMLResponse, dependencies=[UiAuthDep])
 def flow(
     request: Request,

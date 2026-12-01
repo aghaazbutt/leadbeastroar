@@ -114,7 +114,10 @@
     </a>
 
     <div class="flex-1"></div>
-    <a href="/ui/logout" class="text-xs text-slate-500 mt-6 hover:underline px-2">Sign out</a>
+    <a href="/ui/guide" class="nav-item {% if nav_active == 'guide' %}active{% endif %}" style="margin-top:12px">
+      <span>📖 Guide</span>
+    </a>
+    <a href="/ui/logout" class="text-xs text-slate-500 mt-4 hover:underline px-2">Sign out</a>
   </aside>
 
   <main class="flex-1 overflow-x-hidden">

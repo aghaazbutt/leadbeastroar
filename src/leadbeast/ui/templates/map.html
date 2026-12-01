@@ -12,9 +12,40 @@
 <div class="p-6">
   <h1 class="text-2xl font-semibold">Map targeting</h1>
   <p class="text-sm text-slate-500 mt-1 mb-5 max-w-3xl">
-    Drop a pin or type an address. LeadBeast shows the ideal customers
-    already found nearby, and starts looking in any new area.
+    Pick a campaign, then drop a pin or type an address.
   </p>
+
+  {# Step 1: campaign picker — always visible at the top so operators pick
+     before any search/ingest. If none exists, link straight to Create. #}
+  <div class="panel p-4 mb-4 flex items-center gap-4 border-l-4 {% if preselect_campaign_id or (campaigns|length == 1) %}border-emerald-500{% else %}border-amber-500{% endif %}">
+    <div class="text-xs text-slate-500 font-semibold min-w-[110px]">Step 1 · Campaign</div>
+    {% if campaigns %}
+      <form method="get" action="/ui/map" class="flex-1 flex items-center gap-2">
+        <select name="campaign" onchange="this.form.submit()"
+                class="flex-1 border border-slate-300 rounded px-3 py-1.5 text-sm">
+          {% if not preselect_campaign_id and campaigns|length > 1 %}
+            <option value="">— pick a campaign —</option>
+          {% endif %}
+          {% for c in campaigns %}
+            <option value="{{ c.id }}"
+                    {% if (preselect_campaign_id and c.id == preselect_campaign_id) or (campaigns|length == 1) %}selected{% endif %}>
+              {{ c.name }}
+            </option>
+          {% endfor %}
+        </select>
+        {# Carry forward the lat/lng/radius so the switcher doesn't clear the pin #}
+        {% if lat is not none %}<input type="hidden" name="lat" value="{{ lat }}">{% endif %}
+        {% if lng is not none %}<input type="hidden" name="lng" value="{{ lng }}">{% endif %}
+        {% if radius_km %}<input type="hidden" name="radius_km" value="{{ radius_km }}">{% endif %}
+        <a href="/ui/campaigns" class="text-xs text-slate-500 hover:underline">+ new</a>
+      </form>
+    {% else %}
+      <div class="flex-1 text-sm text-amber-800">
+        You haven't created a campaign yet. Ingested businesses need one to be enrolled.
+      </div>
+      <a href="/ui/campaigns" class="btn-primary text-xs py-1.5 px-3">Create a campaign →</a>
+    {% endif %}
+  </div>
 
   {% if geocode_failed %}
     <div class="panel p-3 mb-4 border-l-4 border-red-600 bg-red-50 text-sm text-red-800">
