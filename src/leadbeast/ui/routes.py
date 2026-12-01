@@ -1397,9 +1397,27 @@ def ui_draft_skip(
 def reports(
     request: Request, session: Annotated[Session, SessDep]
 ) -> HTMLResponse:
+    # Use the LATEST snapshot per business so the list and the
+    # /reports/<id> detail view agree. Previously the list picked the
+    # highest-scoring A/B snapshot, which could be a stale seeded A
+    # while the real current score was D — operators saw A on the list
+    # but D on the preview.
+    latest_subq = (
+        select(
+            ScoreSnapshot.business_id,
+            func.max(ScoreSnapshot.created_at).label("latest_at"),
+        )
+        .group_by(ScoreSnapshot.business_id)
+        .subquery()
+    )
     rows = session.execute(
         select(Business, ScoreSnapshot)
-        .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+        .join(latest_subq, latest_subq.c.business_id == Business.id)
+        .join(
+            ScoreSnapshot,
+            (ScoreSnapshot.business_id == Business.id)
+            & (ScoreSnapshot.created_at == latest_subq.c.latest_at),
+        )
         .where(ScoreSnapshot.lead_class.in_([LeadClass.A, LeadClass.B]))
         .order_by(ScoreSnapshot.score.desc().nullslast())
         .limit(100)
