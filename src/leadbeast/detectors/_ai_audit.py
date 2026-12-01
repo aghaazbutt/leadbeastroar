@@ -27,6 +27,11 @@ from leadbeast.logging import get_logger
 
 log = get_logger("ai_audit")
 
+# Round-robin cursor across providers so audit load is shared.
+# Call 0 → provider A primary, Call 1 → provider B primary, …
+# Each call still falls through to the other if its primary errors.
+_rr_cursor = 0
+
 _SIGNALS = [
     # (key,                   question for the LLM)
     ("backlinks_ok",          "would this biz have 10+ independent inbound links (directories, press, reviews)"),
@@ -48,25 +53,29 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
     if not name:
         return {}
 
-    # Audit uses Gemini FIRST — structured JSON output is Gemini's
-    # strength, its 15 req/min free tier is plenty for one call per
-    # business, and reserving it for audits keeps Groq's tighter burst
-    # cap free for the draft stage which needs the speed.
-    # Falls back to the registered provider (Groq by default) if
-    # Gemini is unreachable or 429s.
+    # Round-robin across available providers so neither Groq nor Gemini
+    # gets stressed. Each call picks a different primary; if that one
+    # errors (429, timeout, bad JSON) we fall through to the other.
+    # Drafts stay on Groq (registry.get) because they need the speed —
+    # audit is where the load-balance matters.
     from leadbeast.adapters.model.gemini import GeminiModel
     from leadbeast.config import get_settings
 
+    global _rr_cursor
     settings = get_settings()
-    providers: list[ModelClient] = []
-    if settings.gemini_api_key:
-        providers.append(GeminiModel())
+    chain: list[ModelClient] = []
     try:
-        providers.append(registry.get(ModelClient))  # Groq fallback
+        chain.append(registry.get(ModelClient))  # Groq per LB_MODEL_PROVIDER
     except LookupError:
         pass
-    if not providers:
+    if settings.gemini_api_key:
+        chain.append(GeminiModel())
+    if not chain:
         return {}
+    # Rotate: even calls try Groq first, odd calls try Gemini first.
+    start = _rr_cursor % len(chain)
+    _rr_cursor += 1
+    providers = chain[start:] + chain[:start]
     client = providers[0]  # for the prompt-build block below
 
     category = str(business.get("category") or "").strip() or "unknown category"

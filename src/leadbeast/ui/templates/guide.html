@@ -202,21 +202,34 @@
       opening hours, NAP consistency. No HTTP call.
     </li>
     <li>
-      <b>AI-backed detectors</b> (<code>_ai_validate.py</code>) — four signals
-      (<code>backlinks_ok</code>, <code>branding_consistent</code>, <code>named_by_ai_chat</code>,
-      <code>named_in_ai_overview</code>) that would normally require a paid API
-      (Ahrefs, AI-chat probes, Google AI Overview scraper). We ask the configured
-      LLM (Groq by default) a short YES/NO/UNKNOWN question per signal; the
-      one-sentence rationale is stored as <code>ai_span</code> on the evidence row
-      so the DB constraint stays satisfied and operators can see WHY the LLM
-      answered that way.
+      <b>AI-backed audit</b> (<code>_ai_audit.py</code>) — ONE short prompt per business
+      covers six signals at once: <code>backlinks_ok</code>, <code>branding_consistent</code>,
+      <code>named_by_ai_chat</code>, <code>named_in_ai_overview</code>, <code>facebook_active</code>,
+      <code>instagram_active</code>. The LLM returns structured JSON with YES/NO/UNKNOWN
+      per signal + a one-sentence rationale that's stored as <code>ai_span</code> on
+      the evidence row — satisfies the DB check constraint and lets operators
+      see exactly why the LLM answered that way.
     </li>
   </ul>
+
+  <h3>LLM load-balance: round-robin Groq ↔ Gemini</h3>
+  <p>
+    Audits round-robin between <b>Groq</b> and <b>Gemini</b> so neither
+    provider gets stressed. Each audit call picks a different primary; if
+    that one errors (429 rate-limit, timeout, bad JSON) we fall through
+    to the other with the same prompt. Together they comfortably cover a
+    60-business burst ingest.
+  </p>
+  <p>
+    <b>Drafts</b> (the LLM-written outreach messages) stay on <b>Groq</b>
+    — fast, conversational, and the registered <code>ModelClient</code> is
+    Groq per <code>LB_MODEL_PROVIDER=groq</code>.
+  </p>
   <div class="tip">
-    LLM detectors are conservative by prompt — they prefer UNKNOWN over
-    guessing. If the model is rate-limited (429) the detector falls back
-    to a plain UNKNOWN row with <code>source=ai_validator_fallback</code> so
-    the pipeline keeps moving.
+    LLM prompts are conservative — they prefer UNKNOWN over guessing. If
+    both providers fail on a call we log <code>ai_audit.all_providers_failed</code>
+    and the detectors degrade to UNKNOWN (which the detect stage handles
+    cleanly — no pipeline crash).
   </div>
 
   <h2 id="class-score"><span class="num">5</span>How classes and scores are computed</h2>
