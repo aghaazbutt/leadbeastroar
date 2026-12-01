@@ -30,6 +30,7 @@ from leadbeast.db.models import (
     Business,
     LeadClass,
     PanicAlert,
+    PanicAlertStatus,
     PanicWatch,
     ScoreSnapshot,
 )
@@ -37,6 +38,20 @@ from leadbeast.db.models import (
 # v3.7 open decisions (§s_tests):
 NEW_REGISTRATION_WINDOW_DAYS = 30  # Trigger B
 HYSTERESIS_GAP = 5                  # §s_panic audit #5
+
+# v3.7 audit #5 — escalation ladder. Each tuple is
+# (min_age_hours_to_enter_level, dwell_hours_at_prev_level). Hysteresis is
+# the dwell: an alert must sit at level N-1 for at least `dwell_hours` before
+# it is eligible to climb to level N, even if the age threshold is already
+# past. This prevents multi-level jumps when the escalator runs infrequently
+# (e.g. the first evaluation after a long pause).
+ESCALATION_LADDER: tuple[tuple[int, int], ...] = (
+    (0, 0),    # level 0 — just created
+    (4, 1),    # level 1 — ≥ 4h old, dwelled ≥ 1h at level 0
+    (24, 1),   # level 2 — ≥ 24h old, dwelled ≥ 1h at level 1
+    (72, 1),   # level 3 — ≥ 72h old, dwelled ≥ 1h at level 2
+)
+ESCALATION_MAX_LEVEL = len(ESCALATION_LADDER) - 1
 
 _LEAD_ORDER = {LeadClass.A: 4, LeadClass.B: 3, LeadClass.C: 2, LeadClass.D: 1}
 
@@ -141,6 +156,7 @@ def evaluate_watch(session: Session, watch: PanicWatch) -> int:
                 pressure=snap.score if snap else None,
                 direction="rising",
                 dedupe_key=key,
+                escalation_level_entered_at=now,
             )
         )
         existing_keys.add(key)
@@ -178,6 +194,7 @@ def evaluate_watch(session: Session, watch: PanicWatch) -> int:
                     event="inactivity",
                     aspect="demand_drop",
                     dedupe_key=key,
+                    escalation_level_entered_at=now,
                 )
             )
             existing_keys.add(key)
@@ -214,6 +231,7 @@ def evaluate_watch(session: Session, watch: PanicWatch) -> int:
                     event="new_trigger",
                     aspect="new_registration",
                     dedupe_key=key,
+                    escalation_level_entered_at=now,
                 )
             )
             existing_keys.add(key)
@@ -241,3 +259,54 @@ def evaluate_all_watches(
     for w in watches:
         total += evaluate_watch(session, w)
     return total
+
+
+def escalate_pending_alerts(
+    session: Session, *, now: datetime | None = None
+) -> int:
+    """Walk all NEW alerts and bump their escalation level if eligible.
+
+    See ESCALATION_LADDER for the thresholds. Escalation is monotonic — once
+    an alert reaches level N it never drops back, even if ack'd and re-NEW'd
+    (ack transitions out of NEW and freezes the level). Returns the number
+    of alerts whose level changed.
+    """
+    now = now or datetime.now(UTC)
+    bumped = 0
+
+    pending = session.execute(
+        select(PanicAlert).where(PanicAlert.status == PanicAlertStatus.NEW)
+    ).scalars()
+
+    for alert in pending:
+        current = alert.escalation_level
+        if current >= ESCALATION_MAX_LEVEL:
+            continue
+
+        # Backfill entered_at for rows that existed before this column (and
+        # for freshly-created level-0 alerts).
+        if alert.escalation_level_entered_at is None:
+            alert.escalation_level_entered_at = alert.created_at
+
+        age_hours = (now - alert.created_at).total_seconds() / 3600
+        dwell_hours = (
+            now - alert.escalation_level_entered_at
+        ).total_seconds() / 3600
+
+        # Only bump ONE level per pass. Hysteresis = both thresholds must be
+        # satisfied: total age past next level's floor AND dwelled long
+        # enough at the current level.
+        next_level = current + 1
+        age_floor, dwell_floor = ESCALATION_LADDER[next_level]
+        if age_hours < age_floor:
+            continue
+        if dwell_hours < dwell_floor:
+            continue
+
+        alert.escalation_level = next_level
+        alert.escalation_level_entered_at = now
+        bumped += 1
+
+    if bumped:
+        session.commit()
+    return bumped

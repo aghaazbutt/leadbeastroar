@@ -76,7 +76,7 @@
       </div>
       <div>
         {% for a in alerts %}
-          <div class="px-4 py-3 border-b {% if a.status == 'new' %}bg-red-50/40{% endif %}" style="border-color:var(--line)">
+          <div class="px-4 py-3 border-b {% if a.status == 'new' %}{% if a.escalation_level >= 3 %}bg-red-100{% elif a.escalation_level == 2 %}bg-red-50/80{% else %}bg-red-50/40{% endif %}{% endif %}" style="border-color:var(--line)">
             <div class="flex items-start justify-between">
               <div>
                 <div class="font-semibold flex items-center gap-2 flex-wrap">
@@ -86,6 +86,13 @@
                     <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800">NEW TRIGGER · GONE QUIET</span>
                   {% elif a.event == 'new_trigger' %}
                     <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-indigo-100 text-indigo-800">NEW TRIGGER · NEW REGISTRATION</span>
+                  {% endif %}
+                  {% if a.escalation_level == 1 %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-orange-100 text-orange-800" title="Sitting >4h without review">↑ STALE</span>
+                  {% elif a.escalation_level == 2 %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-red-200 text-red-800" title="Sitting >24h without review">↑↑ OVERDUE</span>
+                  {% elif a.escalation_level >= 3 %}
+                    <span class="text-[10px] rounded-full px-1.5 py-0.5 bg-red-600 text-white font-bold" title="Sitting >72h without review">!!! CRITICAL</span>
                   {% endif %}
                 </div>
                 <div class="text-sm text-slate-600 mt-0.5">{{ a.reason }}</div>

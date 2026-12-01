@@ -515,12 +515,22 @@ class PanicAlert(Base):
         default=PanicAlertStatus.NEW,
         index=True,
     )
+    # v3.7 audit #5 — escalation ladder. Level climbs the longer an alert
+    # sits in NEW; acknowledged/dismissed alerts are frozen at whatever level
+    # they reached. See leadbeast.panic.escalate_pending_alerts for the ladder.
+    escalation_level: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    escalation_level_entered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     __table_args__ = (
         UniqueConstraint("watch_id", "dedupe_key", name="uq_alert_watch_dedupe"),
+        Index("ix_panic_alert_escalation", "escalation_level", "created_at"),
     )
 
 

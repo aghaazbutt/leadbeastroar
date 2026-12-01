@@ -64,7 +64,17 @@ DEFAULT_SIGNAL_MAP: dict[str, tuple[str, int, int]] = {
     "recent_hiring":        ("timing",       +25,  +0),
     "recent_move":          ("timing",       +20,  +0),
     "ad_spend_detected":    ("ability_to_pay", +15, -10),
+    # v3.7 §23 — skill-based targeting / demand_signal. Default weight for
+    # the explicit "asking" signal; packs override via
+    # pack.weights.timing.asking_for_help. Non-asking gap signals land under
+    # keys like `gap_signal_demand` and inherit the same default unless the
+    # pack overrides a specific one in pack.weights.signals.
+    "asking_for_help":      ("timing",       +25,  +0),
 }
+
+# §23 — the default "gap_signal_*" entry, consulted when a demand signal
+# comes in with a kind other than "asking" and no explicit pack override.
+DEFAULT_GAP_SIGNAL: tuple[str, int, int] = ("timing", +15, +0)
 
 
 def score(
@@ -94,6 +104,20 @@ def score(
                         int(override["yes"]),
                         int(override["no"]),
                     )
+        # §23 — pack.weights.timing.asking_for_help short form (spec page 10).
+        timing_conf = pack_weights.get("timing")
+        if isinstance(timing_conf, dict):
+            afh = timing_conf.get("asking_for_help")
+            if isinstance(afh, (int, float)):
+                prev = signal_map.get("asking_for_help", ("timing", +25, 0))
+                signal_map["asking_for_help"] = (prev[0], int(afh), prev[2])
+
+    # §23 — inject a default entry for any gap_signal_* keys present in the
+    # resolved state, so ad-hoc kinds from new demand sources score without
+    # needing per-signal pack overrides.
+    for signal_name in resolved.signals:
+        if signal_name.startswith("gap_signal_") and signal_name not in signal_map:
+            signal_map[signal_name] = DEFAULT_GAP_SIGNAL
 
     sub_raw: dict[str, int] = {k: 0 for k in weights}
     reasons: list[dict[str, object]] = []
