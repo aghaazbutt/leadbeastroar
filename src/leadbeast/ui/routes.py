@@ -2019,7 +2019,13 @@ def map_view(
             "preselect_campaign_id": preselect_campaign_id,
             "dominant_city": dominant_city,
             "dominant_region": dominant_region,
-            "google_maps_api_key": settings.google_maps_api_key,
+            # Fall back to the Places key — a single GCP key with both
+            # "Maps JavaScript API" and "Places API" enabled can serve
+            # both the map tiles and Places Autocomplete. Saves adding
+            # a second env var when you only have one key.
+            "google_maps_api_key": (
+                settings.google_maps_api_key or settings.google_places_api_key
+            ),
         },
     )
 
