@@ -1999,6 +1999,7 @@ def map_view(
         except ValueError:
             pass
 
+    settings = get_settings()
     return _TEMPLATES.TemplateResponse(
         request,
         "map.html",
@@ -2018,6 +2019,7 @@ def map_view(
             "preselect_campaign_id": preselect_campaign_id,
             "dominant_city": dominant_city,
             "dominant_region": dominant_region,
+            "google_maps_api_key": settings.google_maps_api_key,
         },
     )
 

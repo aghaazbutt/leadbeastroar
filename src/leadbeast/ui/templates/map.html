@@ -1,8 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Map targeting · LeadBeast{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% if google_maps_api_key %}
+  <script src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_api_key }}&libraries=places,marker&v=weekly"
+          async defer></script>
+{% else %}
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% endif %}
 
 <div class="p-6">
   <h1 class="text-2xl font-semibold">Map targeting</h1>
@@ -49,13 +54,25 @@
 
   <form id="map-form" method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-end">
     <div class="col-span-6">
-      <label class="block text-xs text-slate-500 mb-1">Address <span class="text-slate-400">(or click/drag the pin on the map)</span></label>
+      <label class="block text-xs text-slate-500 mb-1">
+        Address, city, or business
+        {% if google_maps_api_key %}
+          <span class="text-slate-400">— start typing, pick a Google suggestion</span>
+        {% else %}
+          <span class="text-slate-400">(or click/drag the pin on the map)</span>
+        {% endif %}
+      </label>
       <div class="relative">
         <svg class="absolute left-2.5 top-2.5 w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-        <input name="address" value="{{ address or '' }}"
-               placeholder="220 Main St, Albany, NY"
+        <input name="address" id="address-input" value="{{ address or '' }}"
+               placeholder="Starbucks Pike Place · 220 Main St Albany NY · Lahore"
+               autocomplete="off"
                class="w-full border border-slate-300 rounded pl-8 pr-3 py-2 text-sm">
+        <button type="button" id="geolocate-btn" title="Use my current location"
+                class="absolute right-2 top-1.5 text-xs text-slate-500 hover:text-emerald-700 px-1.5 py-0.5 rounded border border-slate-200">
+          📍 Me
+        </button>
       </div>
       <input type="hidden" name="lat" id="lat-field" value="{{ lat if lat is not none else '' }}">
       <input type="hidden" name="lng" id="lng-field" value="{{ lng if lng is not none else '' }}">
@@ -63,7 +80,7 @@
         {% if lat is not none and lng is not none %}
           Pin: {{ "%.4f"|format(lat) }}, {{ "%.4f"|format(lng) }}
         {% else %}
-          No pin dropped yet — click on the map.
+          Type an address above or click the map to drop a pin.
         {% endif %}
       </div>
     </div>
@@ -253,92 +270,204 @@
   {% endif %}
 
   <script>
+    // Shared state used by both renderers (Google and Leaflet fallback).
+    window.LB_MAP = {
+      hasPin: {{ 'true' if searched else 'false' }},
+      lat: {{ lat if lat is not none else 'null' }},
+      lng: {{ lng if lng is not none else 'null' }},
+      radiusKm: {{ radius_km }},
+      results: {{ results | tojson }},
+      classColors: { A: '#166534', B: '#1e40af', C: '#b45309', D: '#64748b' },
+    };
+
+    function lbUpdatePinFields(lat, lng) {
+      document.getElementById('lat-field').value = lat.toFixed(6);
+      document.getElementById('lng-field').value = lng.toFixed(6);
+      const pc = document.getElementById('pin-coords');
+      if (pc) pc.textContent = 'Pin: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
+      const lpl = document.getElementById('live-pin-label');
+      if (lpl) lpl.textContent = lat.toFixed(4) + ', ' + lng.toFixed(4);
+      document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lat"]')
+        .forEach(i => i.value = lat.toFixed(6));
+      document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lng"]')
+        .forEach(i => i.value = lng.toFixed(6));
+    }
+
+    // Geolocate button (works regardless of renderer).
+    document.getElementById('geolocate-btn')?.addEventListener('click', () => {
+      if (!navigator.geolocation) { alert('Geolocation not supported by this browser'); return; }
+      navigator.geolocation.getCurrentPosition(
+        p => {
+          lbUpdatePinFields(p.coords.latitude, p.coords.longitude);
+          document.getElementById('map-form').submit();
+        },
+        err => alert('Could not get location: ' + err.message),
+        { timeout: 5000 }
+      );
+    });
+  </script>
+
+  {% if google_maps_api_key %}
+  <script>
+    // --- Google Maps renderer (preferred) -------------------------------
+    window.initGoogleMap = function () {
+      const S = window.LB_MAP;
+      const center = S.hasPin ? { lat: S.lat, lng: S.lng } : { lat: 39.8, lng: -98.5 };
+      const zoom = S.hasPin ? 11 : 4;
+      const map = new google.maps.Map(document.getElementById('map'), {
+        center, zoom,
+        mapTypeControl: true,              // satellite / roadmap toggle (free)
+        mapTypeControlOptions: { style: google.maps.MapTypeControlStyle.HORIZONTAL_BAR },
+        streetViewControl: false,
+        fullscreenControl: true,
+        gestureHandling: 'greedy',
+      });
+
+      let marker = null, circle = null;
+      function setPin(lat, lng, persist = true) {
+        const pos = { lat, lng };
+        if (marker) marker.setPosition(pos);
+        else {
+          marker = new google.maps.Marker({
+            map, position: pos, draggable: true, title: 'Target pin — drag me',
+          });
+          marker.addListener('dragend', e => {
+            const p = e.latLng;
+            lbUpdatePinFields(p.lat(), p.lng());
+            if (circle) circle.setCenter(p);
+          });
+        }
+        if (circle) circle.setCenter(pos);
+        else {
+          circle = new google.maps.Circle({
+            map, center: pos, radius: S.radiusKm * 1000,
+            strokeColor: '#0e6e5a', strokeWeight: 1.5,
+            fillColor: '#0e6e5a', fillOpacity: 0.08,
+          });
+        }
+        if (persist) lbUpdatePinFields(lat, lng);
+      }
+
+      map.addListener('click', e => setPin(e.latLng.lat(), e.latLng.lng()));
+      if (S.hasPin) setPin(S.lat, S.lng, false);
+
+      // Radius slider (live update)
+      const slider = document.getElementById('radius-slider');
+      slider?.addEventListener('input', () => {
+        const km = parseFloat(slider.value);
+        document.getElementById('live-radius-label').textContent = km;
+        if (circle) circle.setRadius(km * 1000);
+      });
+
+      // Plot every existing result as a coloured dot.
+      const bounds = new google.maps.LatLngBounds();
+      if (S.hasPin) bounds.extend({ lat: S.lat, lng: S.lng });
+      S.results.forEach(r => {
+        if (r.latitude == null || r.longitude == null) return;
+        const color = S.classColors[r.lead_class] || '#64748b';
+        const dot = new google.maps.Marker({
+          map, position: { lat: r.latitude, lng: r.longitude },
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            fillColor: color, fillOpacity: 0.9,
+            strokeColor: '#fff', strokeWeight: 1.5, scale: 6,
+          },
+          title: r.name + (r.lead_class ? ' · ' + r.lead_class + ' · ' + r.score : ''),
+        });
+        const info = new google.maps.InfoWindow({
+          content: `<div style="font-family:Inter,sans-serif;max-width:220px">
+            <div style="font-weight:600;margin-bottom:2px">${r.name}</div>
+            <div style="font-size:11px;color:#64748b">
+              ${(r.category || '') + (r.city ? ' · ' + r.city : '')}
+            </div>
+            <div style="font-size:11px;color:#64748b">
+              ${r.distance_km} km${r.score != null ? ' · ' + r.lead_class + ' ' + r.score : ''}
+            </div>
+            <a href="/ui/business/${r.id}" style="color:#0e6e5a;font-size:11px;font-weight:600">Open Business 360 →</a>
+          </div>`,
+        });
+        dot.addListener('click', () => info.open(map, dot));
+        bounds.extend({ lat: r.latitude, lng: r.longitude });
+      });
+      if (S.results.length > 0 && S.hasPin) map.fitBounds(bounds, 40);
+
+      // --- Google Places Autocomplete on the address input ----------
+      const input = document.getElementById('address-input');
+      if (input) {
+        const ac = new google.maps.places.Autocomplete(input, {
+          fields: ['geometry', 'formatted_address', 'name'],
+        });
+        ac.addListener('place_changed', () => {
+          const place = ac.getPlace();
+          if (!place.geometry || !place.geometry.location) return;
+          const lat = place.geometry.location.lat();
+          const lng = place.geometry.location.lng();
+          input.value = place.formatted_address || place.name || input.value;
+          lbUpdatePinFields(lat, lng);
+          document.getElementById('map-form').submit();   // run the DB search
+        });
+      }
+    };
+    // Google Maps script uses async + defer; initialise once window.google is ready.
+    const _gmWait = setInterval(() => {
+      if (window.google && window.google.maps) {
+        clearInterval(_gmWait);
+        window.initGoogleMap();
+      }
+    }, 50);
+  </script>
+  {% else %}
+  <script>
+    // --- Leaflet fallback (no Google key configured) --------------------
     (function () {
-      const hasPin = {{ 'true' if searched else 'false' }};
-      const center = hasPin ? [{{ lat or 0 }}, {{ lng or 0 }}] : [39.8, -98.5];  // USA center fallback
-      const initialZoom = hasPin ? 10 : 4;
-      const radiusMeters = {{ radius_km }} * 1000;
+      const S = window.LB_MAP;
+      const center = S.hasPin ? [S.lat, S.lng] : [39.8, -98.5];
+      const initialZoom = S.hasPin ? 10 : 4;
       const map = L.map('map').setView(center, initialZoom);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
       }).addTo(map);
-
       const pinIcon = L.divIcon({
         className: '',
         html: '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;background:#d1322d;transform:rotate(-45deg);border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.4);"></div>',
         iconSize: [22, 22], iconAnchor: [11, 20],
       });
-
-      let centerMarker = null;
-      let circle = null;
-
+      let centerMarker = null, circle = null;
       function setPin(lat, lng) {
-        if (centerMarker) { centerMarker.setLatLng([lat, lng]); }
+        if (centerMarker) centerMarker.setLatLng([lat, lng]);
         else {
-          centerMarker = L.marker([lat, lng], {draggable: true, icon: pinIcon}).addTo(map)
-            .bindPopup('Target pin — drag or click map to move');
-          centerMarker.on('dragend', e => setPinAndUpdate(e.target.getLatLng().lat, e.target.getLatLng().lng));
+          centerMarker = L.marker([lat, lng], {draggable: true, icon: pinIcon}).addTo(map);
+          centerMarker.on('dragend', e => { const p = e.target.getLatLng(); lbUpdatePinFields(p.lat, p.lng); });
         }
-        if (circle) { circle.setLatLng([lat, lng]); }
-        else {
-          circle = L.circle([lat, lng], {
-            radius: radiusMeters, color: '#0e6e5a', weight: 1.5, dashArray: '6 6',
-            fillColor: '#0e6e5a', fillOpacity: 0.08,
-          }).addTo(map);
-        }
+        if (circle) circle.setLatLng([lat, lng]);
+        else circle = L.circle([lat, lng], {
+          radius: S.radiusKm * 1000, color: '#0e6e5a', weight: 1.5, dashArray: '6 6',
+          fillColor: '#0e6e5a', fillOpacity: 0.08,
+        }).addTo(map);
       }
-
-      function setPinAndUpdate(lat, lng) {
-        setPin(lat, lng);
-        document.getElementById('lat-field').value = lat.toFixed(6);
-        document.getElementById('lng-field').value = lng.toFixed(6);
-        document.getElementById('pin-coords').textContent =
-          'Pin: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
-        document.getElementById('live-pin-label').textContent =
-          lat.toFixed(4) + ', ' + lng.toFixed(4);
-        document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lat"]')
-          .forEach(i => i.value = lat.toFixed(6));
-        document.querySelectorAll('form[action="/ui/map/ingest"] input[name="lng"]')
-          .forEach(i => i.value = lng.toFixed(6));
-      }
-
-      map.on('click', e => setPinAndUpdate(e.latlng.lat, e.latlng.lng));
-
-      // Radius slider live-updates the circle
-      const slider = document.getElementById('radius-slider');
-      if (slider) {
-        slider.addEventListener('input', () => {
-          const km = parseFloat(slider.value);
-          document.getElementById('live-radius-label').textContent = km;
-          if (circle) circle.setRadius(km * 1000);
-        });
-      }
-
-      if (hasPin) setPin(center[0], center[1]);
-
-      // Existing results
-      const results = {{ results | tojson }};
-      const bounds = hasPin ? [center] : [];
-      const colors = { A: '#166534', B: '#1e40af', C: '#b45309', D: '#64748b' };
-      results.forEach(r => {
-        if (r.latitude != null && r.longitude != null) {
-          L.circleMarker([r.latitude, r.longitude], {
-            radius: 6,
-            color: colors[r.lead_class] || '#64748b',
-            weight: 2,
-            fillColor: colors[r.lead_class] || '#64748b',
-            fillOpacity: 0.85,
-          }).bindPopup(
-            '<b>' + r.name + '</b><br>' +
-            (r.category || '') + (r.city ? ' · ' + r.city : '') + '<br>' +
-            r.distance_km + ' km' + (r.score != null ? ' · ' + r.lead_class + ' ' + r.score : '')
-          ).addTo(map);
-          bounds.push([r.latitude, r.longitude]);
-        }
+      map.on('click', e => { setPin(e.latlng.lat, e.latlng.lng); lbUpdatePinFields(e.latlng.lat, e.latlng.lng); });
+      if (S.hasPin) setPin(center[0], center[1]);
+      document.getElementById('radius-slider')?.addEventListener('input', e => {
+        const km = parseFloat(e.target.value);
+        document.getElementById('live-radius-label').textContent = km;
+        if (circle) circle.setRadius(km * 1000);
+      });
+      const bounds = S.hasPin ? [center] : [];
+      S.results.forEach(r => {
+        if (r.latitude == null || r.longitude == null) return;
+        L.circleMarker([r.latitude, r.longitude], {
+          radius: 6, color: S.classColors[r.lead_class] || '#64748b', weight: 2,
+          fillColor: S.classColors[r.lead_class] || '#64748b', fillOpacity: 0.85,
+        }).bindPopup(
+          '<b>' + r.name + '</b><br>' + (r.category || '') + (r.city ? ' · ' + r.city : '') +
+          '<br>' + r.distance_km + ' km' + (r.score != null ? ' · ' + r.lead_class + ' ' + r.score : '') +
+          '<br><a href="/ui/business/' + r.id + '" style="color:#0e6e5a">Open Business 360 →</a>'
+        ).addTo(map);
+        bounds.push([r.latitude, r.longitude]);
       });
       if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
     })();
   </script>
+  {% endif %}
 </div>
 {% endblock %}
