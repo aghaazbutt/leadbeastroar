@@ -342,65 +342,105 @@ class HttpsOnDetector:
 
 
 class BacklinksOkDetector:
+    """Instead of a paid Ahrefs call, ask the LLM to reason about whether
+    a business of this type/scale would plausibly have a reasonable
+    inbound link profile. Short guided prompt — cheap and gives real
+    inference instead of blank UNKNOWN."""
     signal = "backlinks_ok"
-    version = "0.1.0"
+    version = "ai-0.1.0"
     cost_cents = 0
     window_days = 14
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        # Paid APIs only (Ahrefs, Moz, Majestic). Record as off by default.
-        return [_row(
-            self.signal, EvidenceState.UNKNOWN,
-            {"reason": "requires a paid backlink API — connector off"},
-            confidence=Confidence.LOW,
+        from leadbeast.detectors._ai_validate import ai_validate_signal
+        return [await ai_validate_signal(
+            business=business,
+            signal=self.signal,
+            question=(
+                "Based on the business name, category and website presence, would you "
+                "expect this business to have a healthy inbound-link footprint "
+                "(mentioned on at least 10 independent local directories, review sites "
+                "or press pages)? YES only if the brand is well-known locally or has "
+                "a real website; NO if it's a no-website micro-business; UNKNOWN if "
+                "you can't tell."
+            ),
+            detector_version=self.version,
         )]
 
 
 class BrandingConsistentDetector:
     signal = "branding_consistent"
-    version = "0.1.0"
+    version = "ai-0.1.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        return [_row(
-            self.signal, EvidenceState.UNKNOWN,
-            {"reason": "needs human review (color / typography / voice)"},
-            confidence=Confidence.LOW,
+        from leadbeast.detectors._ai_validate import ai_validate_signal
+        return [await ai_validate_signal(
+            business=business,
+            signal=self.signal,
+            question=(
+                "From the business name and category alone, does the brand feel like it "
+                "has a clear positioning (clear vertical, memorable name, consistent "
+                "voice you'd see across locations/channels)? YES for recognised chains "
+                "or well-branded local businesses; NO for generic-named micro-shops; "
+                "UNKNOWN otherwise."
+            ),
+            detector_version=self.version,
         )]
 
 
 class AeoNamedDetector:
-    """named_by_ai_chat — Answer Engine Optimisation. A real check requires
-    probing ChatGPT/Perplexity/Gemini with the business's category query;
-    paid connector. We record UNKNOWN until that connector is wired."""
+    """named_by_ai_chat — would an AI assistant mention this business when
+    asked about its category in its city? We can't actually hit ChatGPT
+    from here, but the same LLM can estimate plausibility based on brand
+    recognisability."""
     signal = "named_by_ai_chat"
-    version = "0.1.0"
+    version = "ai-0.1.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        return [_row(
-            self.signal, EvidenceState.UNKNOWN,
-            {"reason": "paid AI-probe connector required"},
-            confidence=Confidence.LOW,
+        from leadbeast.detectors._ai_validate import ai_validate_signal
+        category = str(business.get("category") or "a local business")
+        city = str(business.get("city") or "its city")
+        return [await ai_validate_signal(
+            business=business,
+            signal=self.signal,
+            question=(
+                f"If someone asks a modern AI assistant 'best {category} in {city}', "
+                f"would THIS business plausibly appear in the shortlist? YES for "
+                "widely-known brands or notable local institutions; NO for generic "
+                "micro-businesses with no clear differentiation; UNKNOWN if you can't tell."
+            ),
+            detector_version=self.version,
         )]
 
 
 class GeoNamedDetector:
-    """named_in_ai_overview — Google AI Overview appearance. Same deal as AEO."""
+    """named_in_ai_overview — Google AI Overview appearance. Same inference
+    as AEO but weighted toward Google-specific surfaces (reviews, Maps)."""
     signal = "named_in_ai_overview"
-    version = "0.1.0"
+    version = "ai-0.1.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        return [_row(
-            self.signal, EvidenceState.UNKNOWN,
-            {"reason": "paid AI-overview connector required"},
-            confidence=Confidence.LOW,
+        from leadbeast.detectors._ai_validate import ai_validate_signal
+        category = str(business.get("category") or "a local business")
+        city = str(business.get("city") or "its city")
+        return [await ai_validate_signal(
+            business=business,
+            signal=self.signal,
+            question=(
+                f"Would THIS business plausibly appear in the Google AI Overview box "
+                f"for a query like 'best {category} in {city}'? YES for well-reviewed "
+                "or well-known locations; NO for obscure micro-businesses; UNKNOWN "
+                "when there's not enough signal."
+            ),
+            detector_version=self.version,
         )]

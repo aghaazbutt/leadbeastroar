@@ -140,14 +140,14 @@
           </a>
         {% endfor %}
       </div>
-      <table class="w-full text-sm">
+      <table class="w-full text-sm table-fixed">
         <thead class="text-slate-500 text-left border-b" style="border-color:var(--line)">
           <tr>
-            <th class="py-2 pl-4">Business</th>
-            <th class="py-2 w-16">Class</th>
-            <th class="py-2 w-16">Score</th>
-            <th class="py-2">Gap and offer</th>
-            <th class="py-2 w-28">Status</th>
+            <th class="py-2 pl-4" style="width:30%">Business</th>
+            <th class="py-2" style="width:60px">Class</th>
+            <th class="py-2" style="width:60px">Score</th>
+            <th class="py-2" style="width:auto">Gap and offer</th>
+            <th class="py-2 pr-4" style="width:110px">Status</th>
           </tr>
         </thead>
         <tbody>
@@ -194,8 +194,11 @@
                 </div>
               </td>
               <td class="py-2 font-medium">{{ o.score if o.score is not none else '—' }}</td>
-              <td class="py-2 text-slate-600">
-                {% if o.website %}{{ o.website }}
+              <td class="py-2 text-slate-600 overflow-hidden">
+                {% if o.website %}
+                  <a href="{{ o.website }}" target="_blank" rel="noopener"
+                     class="block truncate text-slate-600 hover:text-emerald-700 hover:underline"
+                     title="{{ o.website }}">{{ o.website }}</a>
                 {% else %}<span class="text-slate-400">No website</span>{% endif %}
               </td>
               <td class="py-2 text-xs">
