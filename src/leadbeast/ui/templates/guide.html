@@ -185,6 +185,40 @@
   <h3>/ui/map, /ui/mis, /ui/market</h3>
   <p>Market intelligence overviews: category penetration, pipeline health, win-rate by offer.</p>
 
+  <h2 id="detectors"><span class="num">5a</span>Detectors — rule-based and AI-backed</h2>
+  <p>
+    Every business runs through 21 detectors. Each detector writes one or two
+    <code>evidence_event</code> rows per run. Three families:
+  </p>
+  <ul>
+    <li>
+      <b>Scraping detectors</b> (<code>_website_signals.py</code>) — pull the website HTML
+      once per business and look for schema-markup, analytics, chatbot widget,
+      SSL, email sign-up, blog, paid ads, etc. Deterministic; no model cost.
+    </li>
+    <li>
+      <b>Source-only detectors</b> — read the Google Places / OSM payload stored in
+      <code>source_record.raw</code>: phone present, review count, rating, business status,
+      opening hours, NAP consistency. No HTTP call.
+    </li>
+    <li>
+      <b>AI-backed detectors</b> (<code>_ai_validate.py</code>) — four signals
+      (<code>backlinks_ok</code>, <code>branding_consistent</code>, <code>named_by_ai_chat</code>,
+      <code>named_in_ai_overview</code>) that would normally require a paid API
+      (Ahrefs, AI-chat probes, Google AI Overview scraper). We ask the configured
+      LLM (Groq by default) a short YES/NO/UNKNOWN question per signal; the
+      one-sentence rationale is stored as <code>ai_span</code> on the evidence row
+      so the DB constraint stays satisfied and operators can see WHY the LLM
+      answered that way.
+    </li>
+  </ul>
+  <div class="tip">
+    LLM detectors are conservative by prompt — they prefer UNKNOWN over
+    guessing. If the model is rate-limited (429) the detector falls back
+    to a plain UNKNOWN row with <code>source=ai_validator_fallback</code> so
+    the pipeline keeps moving.
+  </div>
+
   <h2 id="class-score"><span class="num">5</span>How classes and scores are computed</h2>
   <p>Score = Need + Ability + Timing + Reach, max 100.</p>
   <table>

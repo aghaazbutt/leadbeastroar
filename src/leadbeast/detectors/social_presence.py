@@ -65,9 +65,7 @@ class SocialPresenceDetector:
             source_hint = "site_scan"
 
         # Path B — web search fallback when the biz has no website OR the
-        # site didn't link out. Uses DuckDuckGo HTML (no API key). This is
-        # the fix for the "Fruverdi has no website so Needs check forever"
-        # case the operator hit on screen.
+        # site didn't link out. Uses DuckDuckGo HTML (no API key).
         if fb_url is None and name:
             fb_url = await self._web_search_social("facebook.com", name, city)
             if fb_url:
@@ -77,8 +75,70 @@ class SocialPresenceDetector:
             if ig_url:
                 source_hint = "web_search" if not source_hint else source_hint + "+web_search"
 
-        fb_result = await self._classify_platform("Facebook", fb_url, business)
-        ig_result = await self._classify_platform("Instagram", ig_url, business)
+        # Path C — AI fallback. DuckDuckGo often returns 403 (seen in prod
+        # logs) and lots of real businesses don't link their social from
+        # the site either. Instead of recording "None found", ask the LLM
+        # whether this business plausibly maintains an active social
+        # presence based on brand recognition + category + city.
+        fb_ai_inference = None
+        ig_ai_inference = None
+        if fb_url is None or ig_url is None:
+            from leadbeast.detectors._ai_validate import ai_validate_signal
+            if fb_url is None:
+                fb_ai = await ai_validate_signal(
+                    business=business,
+                    signal="_fb_inferred",
+                    question=(
+                        "Does this business plausibly maintain an active Facebook "
+                        "page where it posts at least once a month? YES for named "
+                        "restaurants/retail/service brands; NO for obviously B2B or "
+                        "no-website micro-businesses; UNKNOWN otherwise."
+                    ),
+                )
+                fb_ai_inference = {
+                    "state": fb_ai.state,
+                    "value": {
+                        "url": None,
+                        "found": fb_ai.state.value == "observed_yes",
+                        "activity": "likely" if fb_ai.state.value == "observed_yes" else "unknown",
+                        "ai_reason": fb_ai.ai_span or "",
+                    },
+                    "ai_extracted": True,
+                    "ai_span": fb_ai.ai_span,
+                }
+                source_hint = "ai_inference" if not source_hint else source_hint + "+ai_inference"
+            if ig_url is None:
+                ig_ai = await ai_validate_signal(
+                    business=business,
+                    signal="_ig_inferred",
+                    question=(
+                        "Does this business plausibly maintain an active Instagram "
+                        "where it posts at least weekly? YES for visual-first brands "
+                        "(restaurants, boutiques, fitness, hospitality); NO for pure "
+                        "B2B/industrial; UNKNOWN otherwise."
+                    ),
+                )
+                ig_ai_inference = {
+                    "state": ig_ai.state,
+                    "value": {
+                        "url": None,
+                        "found": ig_ai.state.value == "observed_yes",
+                        "activity": "likely" if ig_ai.state.value == "observed_yes" else "unknown",
+                        "ai_reason": ig_ai.ai_span or "",
+                    },
+                    "ai_extracted": True,
+                    "ai_span": ig_ai.ai_span,
+                }
+                source_hint = "ai_inference" if not source_hint else source_hint + "+ai_inference"
+
+        fb_result = (
+            fb_ai_inference if fb_ai_inference
+            else await self._classify_platform("Facebook", fb_url, business)
+        )
+        ig_result = (
+            ig_ai_inference if ig_ai_inference
+            else await self._classify_platform("Instagram", ig_url, business)
+        )
         # Carry the discovery source into evidence so UI can explain WHY the
         # result reads the way it does.
         fb_result["value"]["source"] = source_hint or "none"
@@ -86,9 +146,11 @@ class SocialPresenceDetector:
 
         return [
             self._row("facebook_posts_90d", fb_result["state"], fb_result["value"],
-                      ai_extracted=fb_result.get("ai_extracted", False)),
+                      ai_extracted=fb_result.get("ai_extracted", False),
+                      ai_span=fb_result.get("ai_span")),
             self._row("instagram_posts_90d", ig_result["state"], ig_result["value"],
-                      ai_extracted=ig_result.get("ai_extracted", False)),
+                      ai_extracted=ig_result.get("ai_extracted", False),
+                      ai_span=ig_result.get("ai_span")),
         ]
 
     async def _web_search_social(
@@ -256,12 +318,18 @@ class SocialPresenceDetector:
 
     @staticmethod
     def _row(signal: str, state: EvidenceState, value: dict[str, Any],
-             *, ai_extracted: bool = False) -> DetectorResult:
+             *, ai_extracted: bool = False, ai_span: str | None = None) -> DetectorResult:
         confidence = (
             Confidence.HIGH if state in (EvidenceState.OBSERVED_YES, EvidenceState.OBSERVED_NO)
             else Confidence.MEDIUM if state == EvidenceState.INFERRED
             else Confidence.LOW
         )
+        # DB check constraint: ai_extracted=True requires ai_span. If a
+        # caller set the flag without a span, drop the flag — the generic
+        # detect_stage guard catches this too, but better to not emit a
+        # broken row at all.
+        if ai_extracted and not ai_span:
+            ai_extracted = False
         return DetectorResult(
             signal=signal,
             state=state,
@@ -269,4 +337,5 @@ class SocialPresenceDetector:
             confidence=confidence,
             detector_version="0.1.0",
             ai_extracted=ai_extracted,
+            ai_span=ai_span,
         )

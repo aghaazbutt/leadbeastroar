@@ -83,7 +83,7 @@
     </div>
   {% endif %}
 
-  <form id="map-form" method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-end">
+  <form id="map-form" method="get" action="/ui/map" class="panel p-4 mb-6 grid grid-cols-12 gap-3 items-start">
     <div class="col-span-6">
       <label class="block text-xs text-slate-500 mb-1">
         Address, city, or business
@@ -99,7 +99,8 @@
         <input name="address" id="address-input" value="{{ address or '' }}"
                placeholder="Starbucks Pike Place · 220 Main St Albany NY · Lahore"
                autocomplete="off"
-               class="w-full border border-slate-300 rounded pl-8 pr-3 py-2 text-sm">
+               class="w-full border border-slate-300 rounded pl-8 pr-3 py-2 text-sm"
+               style="height:38px">
         <button type="button" id="geolocate-btn" title="Use my current location"
                 class="absolute right-2 top-1.5 text-xs text-slate-500 hover:text-emerald-700 px-1.5 py-0.5 rounded border border-slate-200">
           📍 Me
@@ -119,19 +120,25 @@
       <label class="block text-xs text-slate-500 mb-1">
         Radius <span id="radius-label" class="float-right text-slate-700 font-medium">{{ radius_km }} km</span>
       </label>
-      <input name="radius_km" id="radius-slider" type="range" min="1" max="100" step="1"
-             value="{{ radius_km|int if radius_km else 10 }}"
-             oninput="document.getElementById('radius-label').textContent = this.value + ' km';"
-             class="w-full accent-emerald-700">
+      {# Match the input height exactly so the slider sits on the same
+         baseline as the address input and category dropdown. #}
+      <div class="border border-slate-300 rounded px-3 py-2 text-sm flex items-center" style="height:38px">
+        <input name="radius_km" id="radius-slider" type="range" min="1" max="100" step="1"
+               value="{{ radius_km|int if radius_km else 10 }}"
+               oninput="document.getElementById('radius-label').textContent = this.value + ' km';"
+               class="w-full accent-emerald-700">
+      </div>
+      <div class="text-[11px] text-slate-400 mt-1">Drag to change · 1–100 km</div>
     </div>
     <div class="col-span-3">
       <label class="block text-xs text-slate-500 mb-1">Category</label>
-      <select name="category" class="w-full border border-slate-300 rounded px-3 py-2 text-sm">
+      <select name="category" class="w-full border border-slate-300 rounded px-3 py-2 text-sm" style="height:38px">
         <option value="">Any</option>
         {% for c in categories %}
           <option value="{{ c }}" {% if c == category %}selected{% endif %}>{{ c }}</option>
         {% endfor %}
       </select>
+      <div class="text-[11px] text-slate-400 mt-1">Leave Any for all types</div>
     </div>
     <div class="col-span-12">
       <button class="btn-primary text-sm">Find matching businesses here</button>
