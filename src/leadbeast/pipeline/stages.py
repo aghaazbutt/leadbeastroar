@@ -106,7 +106,20 @@ def resolve_business(session: Session, *, source_record_id: uuid.UUID) -> uuid.U
     city = str(rec.raw.get("city") or "").strip() or None
     normalized = _normalize_name(name)
 
-    stmt = select(Business).where(Business.normalized_name == normalized)
+    # Pick the oldest matching business. The dedupe key `(normalized_name,
+    # city)` is not strict enough to guarantee uniqueness — ~48% of OSM
+    # records have no city, so historic imports can leave several rows
+    # with the same `(name, NULL)` tuple. If we crashed on multiple
+    # matches the whole ingest job would roll back; instead pick a
+    # deterministic winner (oldest) so new SourceRecords consistently
+    # attach to the same existing Business and all its evidence/score
+    # history stays coherent.
+    stmt = (
+        select(Business)
+        .where(Business.normalized_name == normalized)
+        .order_by(Business.created_at.asc())
+        .limit(1)
+    )
     if city:
         stmt = stmt.where(Business.city == city)
     biz = session.execute(stmt).scalar_one_or_none()
