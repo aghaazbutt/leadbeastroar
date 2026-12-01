@@ -145,6 +145,7 @@ def opportunities(
     cls: str | None = None,
     campaign: str | None = None,
     show_unscored: str | None = None,
+    highlight: str | None = None,
 ) -> HTMLResponse:
     campaigns = list(
         session.execute(
@@ -280,7 +281,16 @@ def opportunities(
             }
         )
 
-    highlight = opps[0] if opps else None
+    # Right-rail "highlight" preview — default to the top row; if the
+    # operator clicked a different row (?highlight=<biz_id>), honour that
+    # so they can compare rows without leaving the page.
+    highlight_pick = None
+    if highlight and opps:
+        for o in opps:
+            if str(o.get("id")) == highlight:
+                highlight_pick = o
+                break
+    highlight = highlight_pick or (opps[0] if opps else None)
 
     return _TEMPLATES.TemplateResponse(
         request,
