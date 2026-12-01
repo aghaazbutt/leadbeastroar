@@ -238,8 +238,24 @@ async def detect_stage(
         written = 0
         for DetectorCls in ALL_DETECTORS:
             det = DetectorCls()
-            results = await det.run(business=business_blob)
+            try:
+                results = await det.run(business=business_blob)
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "detector.run_failed",
+                    detector=DetectorCls.__name__,
+                    business_id=str(business_id),
+                    error=str(exc),
+                )
+                continue
             for r in results:
+                # DB constraint `ck_ai_extracted_requires_span` rejects
+                # rows with ai_extracted=True but ai_span=NULL. If a
+                # detector forgot to attach the AI span (common bug —
+                # social_presence did this and poisoned the entire batch),
+                # downgrade ai_extracted to False rather than crash the
+                # whole detect stage on this business.
+                ai_extracted = bool(r.ai_extracted) and bool(r.ai_span)
                 ev = EvidenceEvent(
                     business_id=business_id,
                     signal=r.signal,
@@ -248,8 +264,8 @@ async def detect_stage(
                     source_key=det.key if hasattr(det, "key") else "detector",
                     detector_version=r.detector_version,
                     confidence=r.confidence,
-                    ai_extracted=r.ai_extracted,
-                    ai_span=r.ai_span,
+                    ai_extracted=ai_extracted,
+                    ai_span=r.ai_span if ai_extracted else None,
                     observed_at=datetime.now(UTC),
                 )
                 session.add(ev)
