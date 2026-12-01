@@ -31,26 +31,18 @@
       {% else %}{{ ierr }}{% endif %}
     </div>
   {% endif %}
-  {% if request.query_params.get('enrolled') or request.query_params.get('ingested') %}
-    {% set new = request.query_params.get('ingested', '0') %}
-    {% set total = request.query_params.get('enrolled', new) %}
-    {% set q = request.query_params.get('queued', '0') %}
+  {% if request.query_params.get('ingest_queued') %}
     {% set ingested_campaign = request.query_params.get('campaign') %}
     <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm flex items-center justify-between gap-4">
       <div>
-        ✓ Enrolled <b>{{ total }}</b> business(es) into the selected campaign
-        {% if new != '0' and new != total %}
-          (<b>{{ new }}</b> new, {{ (total|int) - (new|int) }} already in the DB from an earlier ingest).
-        {% else %}
-          ({{ new }} new).
-        {% endif %}
-        {% if q and q != '0' %}
-          Detect / score / draft queued for <b>{{ q }}</b> — worker is running them in background.
-        {% endif %}
+        ✓ <b>Ingest queued.</b> The worker is pulling from OpenStreetMap + Google Places,
+        then enriching every result with phone / website / address via the Details API.
+        Wide-radius jobs take 30–60 s. Opportunities will populate automatically — no
+        need to keep this page open.
       </div>
       <a href="/ui/opportunities{% if ingested_campaign %}?campaign={{ ingested_campaign }}{% endif %}"
          class="btn-primary text-xs py-1.5 px-3 whitespace-nowrap">
-        View {{ total }} opportunities →
+        Watch Opportunities →
       </a>
     </div>
   {% endif %}

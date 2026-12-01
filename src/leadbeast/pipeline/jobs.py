@@ -74,3 +74,32 @@ async def job_send(draft_id: str) -> str:
         draft = await send_draft(session, draft_id=uuid.UUID(draft_id))
         session.commit()
         return draft.status.value
+
+
+@app.task(name="pipeline.map_ingest", queue="ingest")
+async def job_map_ingest(
+    lat: float,
+    lng: float,
+    radius_km: float,
+    campaign_id: str,
+    source: str = "both",
+    place_type: str | None = None,
+) -> dict[str, int]:
+    """Run a Map-pin ingest in the background.
+
+    Extracted so the /ui/map/ingest HTTP handler can return in ms instead
+    of blocking on OSM Overpass + up to 60 Google Places Details calls.
+    """
+    from leadbeast.map_ingest import run_map_ingest
+
+    with SessionLocal() as session:
+        counts = await run_map_ingest(
+            session,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            campaign_id=campaign_id,
+            source=source,
+            place_type=place_type,
+        )
+        return dict(counts)

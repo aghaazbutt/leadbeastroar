@@ -2036,10 +2036,18 @@ async def map_ingest(
     lng: Annotated[str, Form()] = "",
     radius_km: Annotated[str, Form()] = "",
     campaign_id: Annotated[str, Form()] = "",
-    source: Annotated[str, Form()] = "osm",
+    source: Annotated[str, Form()] = "both",
     place_type: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
-    # Form submissions produce "" for empty number inputs; parse instead of 422.
+    """Defer the ingest to the worker and bounce back immediately.
+
+    Previously this blocked the HTTP request for 30–60s while OSM
+    Overpass + up to 60 Google Places Details calls ran inline. On
+    wide-radius queries that routinely tripped the proxy's timeout and
+    the operator saw a dead page. The worker now owns the whole
+    pull/merge/resolve/queue chain; the HTTP side validates params +
+    defers.
+    """
     def _f(v: str) -> float | None:
         try:
             return float(v) if v else None
@@ -2048,130 +2056,45 @@ async def map_ingest(
     lat_f, lng_f, radius_km_f = _f(lat), _f(lng), _f(radius_km)
     if lat_f is None or lng_f is None or radius_km_f is None or not campaign_id.strip():
         return RedirectResponse(url="/ui/map?err=missing_fields", status_code=303)
-    lat, lng, radius_km = lat_f, lng_f, radius_km_f  # type: ignore[assignment]
-    """Ingest businesses around a pin into a campaign and bounce back to the map."""
-    from leadbeast.adapters.source.osm import OsmOverpassAdapter
-    from leadbeast.adapters.source.places import GooglePlacesAdapter
-    from leadbeast.db.models import SourceRecord
-    from leadbeast.pipeline.stages import resolve_business
 
+    # Validate campaign exists NOW so the operator sees a 404 instead of a
+    # silent worker failure 60 seconds later.
     campaign = session.execute(
         select(Campaign).where(Campaign.id == uuid.UUID(campaign_id))
     ).scalar_one_or_none()
     if campaign is None:
         raise HTTPException(status_code=404, detail="Campaign not found")
 
-    radius_m = int(max(100.0, min(50000.0, radius_km * 1000.0)))
-
-    # v3.7 §2 "free first, paid when it pays" — default is now "both".
-    # OSM gets the breadth; Google Places enriches with phone/website/
-    # rating/hours. The ingest_merge module folds same-business records
-    # from the two sources into one source_record before resolve.
-    osm_query: dict[str, object] = {
-        "lat": lat, "lon": lng, "radius_m": radius_m,
-    }
-    places_query: dict[str, object] = {
-        "lat": lat, "lon": lng, "radius_m": radius_m,
-        # Google caps next_page_token at 2 extra fetches → max 60 results.
-        # Bumped from 1 so a single "Ingest at this pin" actually populates
-        # the map instead of silently stopping at 20.
-        "max_pages": 3,
-        "enrich_details": True,
-    }
-    if place_type:
-        places_query["type"] = place_type
-
-    streams = []
-    if source in ("both", "osm"):
-        streams.append(OsmOverpassAdapter().fetch(query=osm_query))
-    if source in ("both", "places"):
-        streams.append(GooglePlacesAdapter().fetch(query=places_query))
-
-    from leadbeast.ingest_merge import merge_streams
-
-    new_count = 0
-    new_business_ids: list[uuid.UUID] = []
     try:
-        merged = list(await merge_streams(*streams))
-        for rec in merged:
-            existing = session.execute(
-                select(SourceRecord).where(
-                    SourceRecord.source_key == rec.source_key,
-                    SourceRecord.external_id == rec.external_id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                # Business is already in the DB from an earlier ingest. We
-                # still need it scored against the current campaign, so queue
-                # the pipeline for the existing business.
-                if existing.business_id is not None:
-                    new_business_ids.append(existing.business_id)
-                continue
-            sr = SourceRecord(
-                source_key=rec.source_key,
-                external_id=rec.external_id,
-                raw={
-                    "name": rec.name,
-                    "website": rec.website,
-                    "phone": rec.phone,
-                    "email": rec.email,
-                    "address": rec.address,
-                    "city": rec.city,
-                    "region": rec.region,
-                    "country": rec.country,
-                    "category": rec.category,
-                    "latitude": str(rec.latitude) if rec.latitude is not None else None,
-                    "longitude": str(rec.longitude) if rec.longitude is not None else None,
-                    "employee_count_est": rec.employee_count_est,
-                },
+        from leadbeast.pipeline.app import app as procrastinate_app
+        from leadbeast.pipeline.jobs import job_map_ingest
+
+        async with procrastinate_app.open_async():
+            await job_map_ingest.defer_async(
+                lat=lat_f,
+                lng=lng_f,
+                radius_km=radius_km_f,
+                campaign_id=campaign_id,
+                source=source,
+                place_type=place_type or None,
             )
-            session.add(sr)
-            session.flush()
-            resolved_bid = resolve_business(session, source_record_id=sr.id)
-            new_business_ids.append(resolved_bid)
-            new_count += 1
-        session.commit()
     except Exception as exc:  # noqa: BLE001
-        session.rollback()
-        reason = f"{source}_unavailable" if "502" in str(exc) or "504" in str(exc) or "timeout" in str(exc).lower() else "ingest_failed"
+        import structlog
+        structlog.get_logger("ui").warning(
+            "map_ingest_defer_failed", error=str(exc)
+        )
         return RedirectResponse(
-            url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&err={reason}",
+            url=(
+                f"/ui/map?lat={lat_f}&lng={lng_f}&radius_km={radius_km_f}"
+                f"&err=ingest_failed"
+            ),
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
-    # Auto-fire detect → score → draft for each newly resolved business via
-    # Procrastinate. The worker consumes these; UI returns immediately so the
-    # operator isn't blocked waiting for 60s+ of HTTP probes.
-    queued = 0
-    try:
-        from leadbeast.pipeline.app import app as procrastinate_app
-        from leadbeast.pipeline.jobs import job_detect, job_draft, job_score
-
-        async with procrastinate_app.open_async():
-            for bid in new_business_ids:
-                run_id = str(uuid.uuid4())
-                await job_detect.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                await job_score.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                await job_draft.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                queued += 1
-    except Exception as exc:  # noqa: BLE001
-        # Non-fatal — ingest already committed, operator can still run `lb
-        # run-pipeline` manually.
-        import structlog
-        structlog.get_logger("ui").warning("auto_pipeline_defer_failed", error=str(exc))
-
-    enrolled = len(new_business_ids)
     return RedirectResponse(
         url=(
-            f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}"
-            f"&ingested={new_count}&enrolled={enrolled}&queued={queued}"
-            f"&campaign={campaign_id}"
+            f"/ui/map?lat={lat_f}&lng={lng_f}&radius_km={radius_km_f}"
+            f"&ingest_queued=1&campaign={campaign_id}"
         ),
         status_code=status.HTTP_303_SEE_OTHER,
     )
