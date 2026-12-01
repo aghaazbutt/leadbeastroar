@@ -395,6 +395,58 @@ def opportunities_csv(
 # --- Business 360 ------------------------------------------------------
 
 
+@router.get("/business", response_class=HTMLResponse, dependencies=[UiAuthDep])
+def business_index(
+    request: Request,
+    session: Annotated[Session, SessDep],
+    q: str | None = None,
+) -> HTMLResponse:
+    """Business 360 index — pick a business to open its full profile.
+
+    Lists recently-updated businesses with a search box (filter by
+    name / city / phone). Clicking a row opens /ui/business/<id>.
+    """
+    stmt = (
+        select(Business, ScoreSnapshot)
+        .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+        .order_by(Business.created_at.desc())
+        .limit(200)
+    )
+    if q:
+        needle = f"%{q.strip().lower()}%"
+        stmt = stmt.where(
+            (func.lower(Business.name).like(needle))
+            | (func.lower(func.coalesce(Business.city, "")).like(needle))
+            | (func.lower(func.coalesce(Business.phone, "")).like(needle))
+        )
+    rows = session.execute(stmt).all()
+    # Deduplicate by business id (outer join to ScoreSnapshot can expand).
+    seen: set[uuid.UUID] = set()
+    items: list[dict[str, object]] = []
+    for biz, snap in rows:
+        if biz.id in seen:
+            continue
+        seen.add(biz.id)
+        items.append(
+            {
+                "id": str(biz.id),
+                "name": biz.name,
+                "city": biz.city,
+                "region": biz.region,
+                "category": biz.category,
+                "phone": biz.phone,
+                "website": biz.website,
+                "score": snap.score if snap else None,
+                "lead_class": snap.lead_class.value if snap and snap.lead_class else None,
+            }
+        )
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "business_index.html",
+        {"nav_active": "business360", "items": items, "q": q or ""},
+    )
+
+
 @router.get("/business/{business_id}", response_class=HTMLResponse, dependencies=[UiAuthDep])
 def business_detail(
     business_id: uuid.UUID,
