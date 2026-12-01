@@ -401,7 +401,21 @@ async def draft_stage(
             .limit(1)
         ).scalar_one_or_none()
 
-        model = registry.get(ModelClient)
+        # Same Groq↔Gemini round-robin as the audit stage so one 429
+        # doesn't produce a visible "[Draft auto-fallback]" banner. If
+        # the registered primary errors (typical: Groq 429), we retry
+        # against Gemini with the same prompt before giving up.
+        from leadbeast.adapters.model.gemini import GeminiModel
+        from leadbeast.config import get_settings
+
+        providers: list[ModelClient] = []
+        try:
+            providers.append(registry.get(ModelClient))
+        except LookupError:
+            pass
+        if get_settings().gemini_api_key:
+            providers.append(GeminiModel())
+
         offer = campaign.pack.offer_summary if campaign.pack else "a 1-page visibility diagnostic"
         system = (
             "You write short, specific cold-outreach openers for local businesses. "
@@ -413,14 +427,27 @@ async def draft_stage(
             f"Offer: {offer}\n"
             "Write an opener that references one specific visibility gap and asks for 10 minutes."
         )
-        try:
-            body = await model.generate(system=system, prompt=prompt, max_tokens=512)
-        except Exception as model_exc:  # noqa: BLE001
-            # Model unreachable or errored — keep the pipeline moving. The operator
-            # can edit the placeholder or swap the provider. Record the reason so
-            # the error is visible on Business 360 instead of crashing the run.
+        body = ""
+        last_err: str | None = None
+        for p in providers:
+            try:
+                body = await p.generate(system=system, prompt=prompt, max_tokens=512)
+                if body and body.strip():
+                    if p is not providers[0]:
+                        log.info(
+                            "draft.fallback_hit",
+                            provider=getattr(p, "key", type(p).__name__),
+                            business_id=str(business_id),
+                        )
+                    break
+            except Exception as model_exc:  # noqa: BLE001
+                last_err = f"{type(model_exc).__name__}: {model_exc}"
+                continue
+        if not body or not body.strip():
+            # Both providers failed. Record an operator-visible placeholder
+            # so they can edit rather than staring at an empty draft.
             body = (
-                f"[Draft auto-fallback — model call failed: {model_exc!s}]\n\n"
+                f"[Draft provider fallback — all models failed: {last_err or 'empty response'}]\n\n"
                 f"Hi {biz.name}, quick note about {offer}. "
                 "Want me to send you a 10-minute summary of what I found?"
             )
