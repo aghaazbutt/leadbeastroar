@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     timezone: str = Field("Asia/Karachi", alias="LB_TIMEZONE")
     log_level: str = Field("INFO", alias="LB_LOG_LEVEL")
     dry_run: bool = Field(True, alias="LB_DRY_RUN")
+    # When False, skip seeding the demo campaign/businesses/scores on
+    # startup. Production should keep this False so the app only shows
+    # real ingested data; dev/staging can turn it on to get instant
+    # browseable rows.
+    seed_demo: bool = Field(False, alias="LB_SEED_DEMO")
 
     database_url: PostgresDsn = Field(
         "postgresql+psycopg://leadbeast:change-me-in-production@postgres:5432/leadbeast",

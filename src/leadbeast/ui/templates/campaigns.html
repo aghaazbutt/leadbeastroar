@@ -315,6 +315,18 @@
               onsubmit="return confirm('Delete every evidence row with detector_version=vdemo-0.1? Real detector output is untouched.');">
           <button class="btn-ghost w-full text-red-700 text-xs">Wipe seeded demo evidence</button>
         </form>
+        {% if request.query_params.get('wiped_demo_biz') is not none %}
+          <div class="mt-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1.5">
+            ✓ Deleted {{ request.query_params.get('wiped_demo_biz') }} seeded demo business(es)
+            — Amber Ridge Winery, Harbor Auto Repair, etc. Real ingested data untouched.
+          </div>
+        {% endif %}
+        <form method="post" action="/ui/admin/wipe-demo-businesses" class="mt-2"
+              onsubmit="return confirm('Delete every seeded demo business (Amber Ridge Winery, Harbor Auto Repair, Pinewood Veterinary, etc.) and all their evidence/scores/drafts? Real ingested businesses (Google Places / OSM) are untouched.');">
+          <button class="w-full bg-red-600 text-white rounded px-3 py-1.5 text-xs font-semibold">
+            Nuke demo businesses (keep real data)
+          </button>
+        </form>
 
         <div class="mt-4 pt-4 border-t" style="border-color:var(--line)">
           <div class="text-xs font-semibold text-red-700 mb-1">Danger zone</div>

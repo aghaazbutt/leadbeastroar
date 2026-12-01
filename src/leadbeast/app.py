@@ -95,13 +95,17 @@ def _register_adapters() -> None:
 async def lifespan(app: FastAPI):
     configure_logging()
     _register_adapters()
+    settings = get_settings()
     with SessionLocal() as session:
         inserted_packs = seed_default_packs(session)
         inserted_offers = seed_preset_offers(session)
-        inserted_biz = seed_demo_businesses(
-            session,
-            csv_path=Path(__file__).parent.parent.parent / "seeds" / "businesses.csv",
-        )
+        if settings.seed_demo:
+            inserted_biz = seed_demo_businesses(
+                session,
+                csv_path=Path(__file__).parent.parent.parent / "seeds" / "businesses.csv",
+            )
+        else:
+            inserted_biz = 0
     if inserted_packs:
         log.info("packs.seeded", count=inserted_packs)
     if inserted_offers:
@@ -109,16 +113,18 @@ async def lifespan(app: FastAPI):
     if inserted_biz:
         log.info("demo_businesses.seeded", count=inserted_biz)
 
-    # Run detect + score for any unscored demo businesses so Opportunities
-    # / Business 360 / Map show real signals instead of empty states.
-    with SessionLocal() as session:
-        try:
-            scored = await seed_demo_scores(session)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("demo_scores.failed", error=str(exc))
-            scored = 0
-    if scored:
-        log.info("demo_scores.seeded", count=scored)
+    # Optional: run detect + score for the seeded demo. Prod keeps this
+    # off so Opportunities only shows businesses the operator actually
+    # ingested.
+    if settings.seed_demo:
+        with SessionLocal() as session:
+            try:
+                scored = await seed_demo_scores(session)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("demo_scores.failed", error=str(exc))
+                scored = 0
+        if scored:
+            log.info("demo_scores.seeded", count=scored)
     yield
 
 

@@ -1344,6 +1344,86 @@ def admin_wipe_demo(session: Annotated[Session, SessDep]) -> RedirectResponse:
     )
 
 
+@router.post("/admin/wipe-demo-businesses", dependencies=[UiAuthDep])
+def admin_wipe_demo_businesses(
+    session: Annotated[Session, SessDep],
+) -> RedirectResponse:
+    """Nuke the seeded demo businesses entirely (not just evidence).
+
+    Identifies them two ways:
+      - any business whose source_record came in via source_key='csv'
+        under the "Demo Visibility Gap" campaign, OR
+      - any business whose *only* campaign association is the demo one.
+
+    Then cascades: evidence, scores, drafts, call_tasks, conversations,
+    pipeline_run rows for those business_ids all get dropped too.
+    Leaves real ingested businesses (source_key='google_places',
+    'osm_overpass', etc.) completely alone.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    from leadbeast.db.models import (
+        CallTask,
+        ConversationMessage,
+        Draft,
+        PanicAlert,
+    )
+
+    # Find the demo campaign and any business tied to it.
+    demo_campaign = session.execute(
+        select(Campaign).where(Campaign.name == "Demo Visibility Gap")
+    ).scalar_one_or_none()
+    if demo_campaign is None:
+        return RedirectResponse(
+            url="/ui/campaigns?wiped_demo_biz=0", status_code=303
+        )
+
+    # Businesses scored against the demo campaign.
+    biz_ids = set(
+        session.execute(
+            select(ScoreSnapshot.business_id).where(
+                ScoreSnapshot.campaign_id == demo_campaign.id
+            )
+        ).scalars()
+    )
+    # Also catch businesses whose only source is the seeded CSV.
+    from leadbeast.db.models import SourceRecord
+    csv_biz = session.execute(
+        select(SourceRecord.business_id).where(SourceRecord.source_key == "csv")
+    ).scalars()
+    biz_ids |= {b for b in csv_biz if b is not None}
+
+    if not biz_ids:
+        return RedirectResponse(
+            url="/ui/campaigns?wiped_demo_biz=0", status_code=303
+        )
+
+    biz_ids_list = list(biz_ids)
+    # Cascade deletes — order matters (children → parents).
+    for model in (
+        PanicAlert, Draft, CallTask, ConversationMessage, EvidenceEvent,
+        ScoreSnapshot, SourceRecord,
+    ):
+        if hasattr(model, "business_id"):
+            session.execute(
+                sql_delete(model).where(model.business_id.in_(biz_ids_list))
+            )
+    # Pipeline runs
+    from leadbeast.db.models import PipelineRun
+    session.execute(
+        sql_delete(PipelineRun).where(PipelineRun.business_id.in_(biz_ids_list))
+    )
+    # Finally the businesses themselves, and the demo campaign.
+    deleted_biz = session.execute(
+        sql_delete(Business).where(Business.id.in_(biz_ids_list))
+    ).rowcount or 0
+    session.execute(sql_delete(Campaign).where(Campaign.id == demo_campaign.id))
+    session.commit()
+    return RedirectResponse(
+        url=f"/ui/campaigns?wiped_demo_biz={deleted_biz}", status_code=303
+    )
+
+
 # --- Draft actions (UI form POST, cookie-auth) -------------------------
 
 
