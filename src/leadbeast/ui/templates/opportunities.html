@@ -158,16 +158,16 @@
           {% for o in opps %}
             {% set row_qs = (qs_base + ['highlight=' ~ o.id]) | join('&') %}
             {% set is_highlighted = highlight and o.id == highlight.id %}
-            <tr class="border-b hover:bg-stone-50
+            <tr class="border-b hover:bg-stone-50 cursor-pointer
                        {% if is_highlighted %}bg-emerald-50{% endif %}"
-                style="border-color:var(--line)">
+                style="border-color:var(--line)"
+                data-highlight-url="/ui/opportunities?{{ row_qs }}"
+                onclick="if (!event.target.closest('a,button,input,select,textarea,form')) window.location = this.dataset.highlightUrl;">
               <td class="py-2 pl-4">
                 <div class="flex items-center gap-2">
-                  <a href="/ui/opportunities?{{ row_qs }}"
-                     title="Preview on the right"
-                     class="text-slate-400 hover:text-emerald-700 text-xs">
+                  <span class="text-slate-400 text-xs" title="Click the row to preview">
                     {% if is_highlighted %}●{% else %}○{% endif %}
-                  </a>
+                  </span>
                   <a href="/ui/business/{{ o.id }}" class="block flex-1 min-w-0">
                     <div class="font-semibold hover:underline truncate">{{ o.name }}</div>
                     <div class="text-xs text-slate-500 truncate">
