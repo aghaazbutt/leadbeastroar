@@ -30,6 +30,8 @@ from leadbeast.adapters import ChannelAdapter, ModelClient
 from leadbeast.adapters.registry import registry
 from leadbeast.db.models import (
     Business,
+    CallTask,
+    CallTaskStatus,
     Campaign,
     Draft,
     DraftStatus,
@@ -283,6 +285,26 @@ def score_business(
         )
         session.add(snap)
         session.flush()
+
+        # Auto-queue into the Dialer: every scored business with a phone
+        # becomes callable without an explicit "Call Class A/B" click.
+        # Guarded by a dedupe check so re-scoring doesn't add duplicates
+        # and already-completed CallTasks stay out of the way.
+        biz = session.get(Business, business_id)
+        if biz is not None and biz.phone:
+            existing = session.execute(
+                select(CallTask.id).where(CallTask.business_id == business_id)
+            ).scalar_one_or_none()
+            if existing is None:
+                session.add(
+                    CallTask(
+                        business_id=business_id,
+                        priority=int(result.score),
+                        status=CallTaskStatus.QUEUED,
+                    )
+                )
+                session.flush()
+
         _finish_stage(session, row)
         return snap
     except Exception as exc:  # pragma: no cover

@@ -2164,9 +2164,15 @@ def dialer(
 @router.post("/dialer/queue")
 def dialer_queue(
     session: Annotated[Session, SessDep],
-    limit: Annotated[int, Form()] = 20,
+    limit: Annotated[int | None, Form()] = None,
 ) -> RedirectResponse:
-    """Enqueue up to `limit` top-scored businesses with a phone that aren't already queued."""
+    """Enqueue every scored business with a phone that isn't already queued.
+
+    Since score_business auto-queues at scoring time, this endpoint now
+    mostly acts as a backfill for businesses that were scored before the
+    auto-queue landed. No default cap — pass `limit` only if you want to
+    throttle a backfill.
+    """
     stmt = (
         select(Business.id, func.coalesce(ScoreSnapshot.score, 0).label("priority"))
         .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
@@ -2174,8 +2180,9 @@ def dialer_queue(
         .where(Business.phone.is_not(None))
         .where(CallTask.id.is_(None))
         .order_by(func.coalesce(ScoreSnapshot.score, 0).desc(), Business.created_at.asc())
-        .limit(limit)
     )
+    if limit is not None:
+        stmt = stmt.limit(limit)
     added = 0
     for business_id, priority in session.execute(stmt).all():
         session.add(
