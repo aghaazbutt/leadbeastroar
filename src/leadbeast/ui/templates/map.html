@@ -157,10 +157,15 @@
         </div>
 
         <div class="panel p-4 space-y-2">
-          <form method="post" action="/ui/dialer/queue" class="block">
-            <input type="hidden" name="limit" value="{{ results|length if results else 20 }}">
-            <button class="w-full btn-primary">Save as campaign area</button>
-          </form>
+          {% if results %}
+            <form method="post" action="/ui/dialer/queue" class="block">
+              <input type="hidden" name="limit" value="{{ results|length }}">
+              <button class="w-full btn-primary"
+                      title="Bulk-add top-scored businesses with a phone to the Dialer queue">
+                Add top-scored to Dialer queue
+              </button>
+            </form>
+          {% endif %}
           <form method="post" action="/ui/panic/watches" class="block">
             {% set scope_label = dominant_city or dominant_region or ('near ' ~ lat ~ ',' ~ lng) %}
             <input type="hidden" name="name" value="{{ category or 'All' }} — {{ scope_label }}">
@@ -191,15 +196,32 @@
               or Google Places (paid) into one of your campaigns.
             </p>
           {% endif %}
-          <form method="post" action="/ui/map/ingest" class="space-y-2">
+          {% if not campaigns %}
+            <div class="mb-3 p-3 rounded border-l-4 border-red-500 bg-red-50 text-xs text-red-800">
+              <div class="font-semibold mb-1">You need a campaign first.</div>
+              <div class="mb-2">Ingested businesses are enrolled into a campaign for scoring.
+                You haven't created one yet.</div>
+              <a href="/ui/campaigns" class="btn-primary text-xs py-1 px-2 inline-block">Create a campaign →</a>
+            </div>
+          {% endif %}
+          <form method="post" action="/ui/map/ingest" class="space-y-2"
+                id="ingest-form"
+                onsubmit="this.querySelector('button[type=submit]').disabled=true;
+                          this.querySelector('button[type=submit]').textContent='Scanning… up to 60s';
+                          document.getElementById('ingest-hint').classList.remove('hidden');">
             <input type="hidden" name="lat" value="{{ lat }}">
             <input type="hidden" name="lng" value="{{ lng }}">
             <input type="hidden" name="radius_km" value="{{ radius_km }}">
-            <select name="campaign_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
-              <option value="">— pick a campaign —</option>
-              {% for c in campaigns %}
-                <option value="{{ c.id }}">{{ c.name }}</option>
-              {% endfor %}
+            <select name="campaign_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"
+                    {% if not campaigns %}disabled{% endif %}>
+              {% if campaigns|length == 1 %}
+                <option value="{{ campaigns[0].id }}" selected>{{ campaigns[0].name }}</option>
+              {% else %}
+                <option value="">— pick a campaign —</option>
+                {% for c in campaigns %}
+                  <option value="{{ c.id }}">{{ c.name }}</option>
+                {% endfor %}
+              {% endif %}
             </select>
             <select name="source" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
               <option value="both" selected>Both sources — OSM + Google Places (merged, best data)</option>
@@ -208,7 +230,14 @@
             </select>
             <input name="place_type" type="text" placeholder="Optional: Places type (dentist, lawyer, cafe…)"
                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
-            <button type="submit" class="w-full btn-primary text-xs py-2">Ingest at this pin</button>
+            <button type="submit" class="w-full btn-primary text-xs py-2"
+                    {% if not campaigns %}disabled title="Create a campaign first"{% endif %}>
+              Ingest at this pin
+            </button>
+            <div id="ingest-hint" class="hidden text-xs text-slate-500 italic">
+              Fetching from OpenStreetMap / Google Places — this can take 20–60 seconds for a
+              {{ radius_km }} km radius. Don't refresh.
+            </div>
           </form>
         </div>
       </div>
