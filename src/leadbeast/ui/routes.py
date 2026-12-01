@@ -2071,7 +2071,12 @@ async def map_ingest(
         "lat": lat, "lon": lng, "radius_m": radius_m,
     }
     places_query: dict[str, object] = {
-        "lat": lat, "lon": lng, "radius_m": radius_m, "max_pages": 1,
+        "lat": lat, "lon": lng, "radius_m": radius_m,
+        # Google caps next_page_token at 2 extra fetches → max 60 results.
+        # Bumped from 1 so a single "Ingest at this pin" actually populates
+        # the map instead of silently stopping at 20.
+        "max_pages": 3,
+        "enrich_details": True,
     }
     if place_type:
         places_query["type"] = place_type

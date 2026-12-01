@@ -1,12 +1,14 @@
-"""Google Places SourceAdapter (legacy Nearby Search).
+"""Google Places SourceAdapter (legacy Nearby Search + Details enrichment).
 
-Uses `maps.googleapis.com/maps/api/place/nearbysearch/json`. The legacy API
-is deprecated but still live and cheaper to call than the New Places API.
-To upgrade later: enable "Places API (New)" in Google Cloud Console and
-swap the endpoint + request shape.
+Nearby Search returns up to 20 results per page and never includes contact
+info. To get phone/website/formatted_address we follow each result with a
+Place Details call. Without this, every ingested business has phone=None
+and the Dialer filter (`phone IS NOT NULL`) silently drops them all.
 
-Pricing: Nearby Search (Basic) is ~$32/1000 calls. Each call returns up to
-20 results, so one record ≈ $0.0016 → 2 cents is a safe upper bound.
+Pricing: Nearby Search (Basic) ~$32/1000; Details (Basic+Contact) ~$20/1000.
+Combined ≈ 5 cents per record. Details calls are gated behind the
+`enrich_details` flag (default True) so callers can opt out when they
+only need location pins (e.g. the Map browse view, not ingest).
 
 Expected query:
     {
@@ -16,6 +18,7 @@ Expected query:
         "type": "dentist",      # optional, Google Places type
         "keyword": "clinic",   # optional, free-text match
         "max_pages": 1,         # optional, 1..3 (20/40/60 results)
+        "enrich_details": True, # optional, follow with Details calls
     }
 """
 
@@ -32,6 +35,21 @@ from leadbeast.adapters.protocols import HealthReport, SourceAdapter, SourceReco
 from leadbeast.config import get_settings
 
 NEARBY_URL = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
+DETAILS_URL = "https://maps.googleapis.com/maps/api/place/details/json"
+
+# Minimum field set we need for the Dialer + detectors to work. Basic fields
+# are free of extra cost; Contact fields (website, phone) are ~$3/1000.
+_DETAILS_FIELDS = (
+    "place_id,name,formatted_address,address_component,geometry,types,"
+    "business_status,"
+    "website,formatted_phone_number,international_phone_number,"
+    "opening_hours,url"
+)
+
+# How many Details calls to fire concurrently per Nearby page. 10 keeps us
+# well under Google's 50 QPS default limit while being 10× faster than
+# serial calls.
+_DETAILS_CONCURRENCY = 10
 
 
 class GooglePlacesAdapter(SourceAdapter):
@@ -59,6 +77,7 @@ class GooglePlacesAdapter(SourceAdapter):
         max_pages = max(1, min(3, int(_as_float(query.get("max_pages")) or 1)))
         place_type = _opt(query.get("type"))
         keyword = _opt(query.get("keyword"))
+        enrich = bool(query.get("enrich_details", True))
 
         params: dict[str, str] = {
             "location": f"{lat},{lon}",
@@ -79,9 +98,23 @@ class GooglePlacesAdapter(SourceAdapter):
             else:
                 page_params = params
 
-            data = await self._get(page_params)
-            for p in data.get("results", []) or []:
-                record = _place_to_record(p)
+            data = await self._get(NEARBY_URL, page_params)
+            results = data.get("results", []) or []
+
+            # Build the base record from Nearby, then overlay Details per place
+            # in parallel so we actually get phone/website/formatted_address.
+            # Without this the Dialer filter (phone IS NOT NULL) drops every
+            # ingested biz.
+            details_map: dict[str, dict[str, object]] = {}
+            if enrich and results:
+                place_ids = [
+                    p.get("place_id") for p in results
+                    if isinstance(p.get("place_id"), str)
+                ]
+                details_map = await self._fetch_details_batch(place_ids)
+
+            for p in results:
+                record = _place_to_record(p, details_map.get(str(p.get("place_id"))))
                 if record is not None:
                     yield record
 
@@ -89,7 +122,37 @@ class GooglePlacesAdapter(SourceAdapter):
             if not next_token:
                 break
 
-    async def _get(self, params: dict[str, str]) -> dict[str, object]:
+    async def _fetch_details_batch(
+        self, place_ids: list[str]
+    ) -> dict[str, dict[str, object]]:
+        """Fan out Details calls with a concurrency cap. Failures per place
+        are swallowed — a Details timeout shouldn't lose the Nearby record,
+        just degrade it to no contact info."""
+        sem = asyncio.Semaphore(_DETAILS_CONCURRENCY)
+        out: dict[str, dict[str, object]] = {}
+
+        async def _one(pid: str) -> None:
+            async with sem:
+                try:
+                    data = await self._get(
+                        DETAILS_URL,
+                        {
+                            "place_id": pid,
+                            "fields": _DETAILS_FIELDS,
+                            "key": self._api_key,
+                        },
+                    )
+                    result = data.get("result")
+                    if isinstance(result, dict):
+                        out[pid] = result
+                except Exception:  # noqa: BLE001
+                    # Degrade silently — caller falls back to Nearby fields.
+                    pass
+
+        await asyncio.gather(*(_one(pid) for pid in place_ids))
+        return out
+
+    async def _get(self, url: str, params: dict[str, str]) -> dict[str, object]:
         async for attempt in AsyncRetrying(
             stop=stop_after_attempt(3),
             wait=wait_exponential(multiplier=1, min=2, max=15),
@@ -98,11 +161,11 @@ class GooglePlacesAdapter(SourceAdapter):
         ):
             with attempt:
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
-                    resp = await client.get(NEARBY_URL, params=params)
+                    resp = await client.get(url, params=params)
                     resp.raise_for_status()
                     data = resp.json()
         status = data.get("status")
-        if status not in {"OK", "ZERO_RESULTS"}:
+        if status not in {"OK", "ZERO_RESULTS", "NOT_FOUND"}:
             raise RuntimeError(
                 f"Places API error status={status} msg={data.get('error_message', '')}"
             )
@@ -137,7 +200,10 @@ class GooglePlacesAdapter(SourceAdapter):
             return HealthReport(key=self.key, status="off", detail=str(exc))
 
 
-def _place_to_record(p: dict[str, object]) -> SourceRecordIn | None:
+def _place_to_record(
+    p: dict[str, object],
+    details: dict[str, object] | None = None,
+) -> SourceRecordIn | None:
     place_id = p.get("place_id")
     if not isinstance(place_id, str) or not place_id:
         return None
@@ -163,17 +229,46 @@ def _place_to_record(p: dict[str, object]) -> SourceRecordIn | None:
     price_level = p.get("price_level") if isinstance(p.get("price_level"), int) else None
     permanently_closed = bool(p.get("permanently_closed")) if "permanently_closed" in p else None
 
+    # Contact + address come from the Details payload. Nearby never returns
+    # them. Degrade to None if Details failed for this place.
+    website: str | None = None
+    phone: str | None = None
+    address: str | None = _opt(p.get("vicinity"))
+    city: str | None = None
+    region: str | None = None
+    country: str | None = None
+    if details:
+        website = _opt(details.get("website"))
+        phone = _opt(details.get("formatted_phone_number")) or _opt(
+            details.get("international_phone_number")
+        )
+        address = _opt(details.get("formatted_address")) or address
+        city, region, country = _address_components_to_locality(
+            details.get("address_components") or details.get("address_component")
+        )
+        # Override enrichment fields from Details if Nearby didn't have them.
+        if business_status is None:
+            business_status = (
+                details.get("business_status")
+                if isinstance(details.get("business_status"), str)
+                else None
+            )
+        if opening_hours is None:
+            det_hours = details.get("opening_hours")
+            if isinstance(det_hours, dict):
+                opening_hours = det_hours
+
     return SourceRecordIn(
         source_key="google_places",
         external_id=place_id,
         name=name.strip(),
-        website=None,
-        phone=None,
+        website=website,
+        phone=phone,
         email=None,
-        address=_opt(p.get("vicinity")),
-        city=None,
-        region=None,
-        country=None,
+        address=address,
+        city=city,
+        region=region,
+        country=country,
         latitude=lat,
         longitude=lon,
         category=category,
@@ -187,8 +282,35 @@ def _place_to_record(p: dict[str, object]) -> SourceRecordIn | None:
             "opening_hours": opening_hours,
             "price_level": price_level,
             "permanently_closed": permanently_closed,
+            "google_maps_url": _opt(details.get("url")) if details else None,
         },
     )
+
+
+def _address_components_to_locality(
+    components: object,
+) -> tuple[str | None, str | None, str | None]:
+    """Reduce Google's address_components list to (city, region, country)."""
+    if not isinstance(components, list):
+        return None, None, None
+    city: str | None = None
+    region: str | None = None
+    country: str | None = None
+    for c in components:
+        if not isinstance(c, dict):
+            continue
+        types = c.get("types") or []
+        long_name = c.get("long_name") if isinstance(c.get("long_name"), str) else None
+        short_name = c.get("short_name") if isinstance(c.get("short_name"), str) else None
+        if "locality" in types or "postal_town" in types:
+            city = city or long_name
+        elif "sublocality" in types and city is None:
+            city = long_name
+        elif "administrative_area_level_1" in types:
+            region = region or short_name or long_name
+        elif "country" in types:
+            country = country or short_name or long_name
+    return city, region, country
 
 
 def _as_float(v: object) -> float | None:
