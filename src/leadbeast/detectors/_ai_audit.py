@@ -85,8 +85,8 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
 
     try:
         raw = await client.generate(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
+            system=system_prompt,
+            prompt=user_prompt,
             max_tokens=500,
         )
     except Exception as exc:  # noqa: BLE001
