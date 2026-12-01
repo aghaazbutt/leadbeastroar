@@ -158,15 +158,19 @@
           {% for o in opps %}
             {% set row_qs = (qs_base + ['highlight=' ~ o.id]) | join('&') %}
             {% set is_highlighted = highlight and o.id == highlight.id %}
-            <tr class="border-b hover:bg-stone-50 cursor-pointer
+            <tr class="border-b hover:bg-stone-50
                        {% if is_highlighted %}bg-emerald-50{% endif %}"
-                style="border-color:var(--line)"
-                onclick="window.location='/ui/opportunities?{{ row_qs }}'">
+                style="border-color:var(--line)">
               <td class="py-2 pl-4">
-                <div onclick="event.stopPropagation()">
-                  <a href="/ui/business/{{ o.id }}" class="block">
-                    <div class="font-semibold hover:underline">{{ o.name }}</div>
-                    <div class="text-xs text-slate-500">
+                <div class="flex items-center gap-2">
+                  <a href="/ui/opportunities?{{ row_qs }}"
+                     title="Preview on the right"
+                     class="text-slate-400 hover:text-emerald-700 text-xs">
+                    {% if is_highlighted %}●{% else %}○{% endif %}
+                  </a>
+                  <a href="/ui/business/{{ o.id }}" class="block flex-1 min-w-0">
+                    <div class="font-semibold hover:underline truncate">{{ o.name }}</div>
+                    <div class="text-xs text-slate-500 truncate">
                       {{ o.city or '' }}{% if o.region %}, {{ o.region }}{% endif %}
                       {% if o.category %} · {{ o.category }}{% endif %}
                     </div>
