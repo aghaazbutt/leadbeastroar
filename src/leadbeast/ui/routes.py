@@ -1262,6 +1262,61 @@ def opportunities_delete_unscored(
     )
 
 
+@router.post("/admin/reset-all", dependencies=[UiAuthDep])
+def admin_reset_all(session: Annotated[Session, SessDep]) -> RedirectResponse:
+    """Nuke all operational data in one atomic transaction.
+
+    Preserves: user_account, pack, offer, Procrastinate queue tables.
+    Wipes everything else — campaigns, businesses, evidence, drafts,
+    deals, launches, pipeline runs, panic watches/alerts, conversations,
+    call tasks, customers, sources, cost ledger, CRM sync, golden eval
+    data. Intended for "start fresh" on a demo/dev instance.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    from leadbeast.db.models import (
+        CallTask,
+        ConversationMessage,
+        CostLedger,
+        CrmSync,
+        CustomerRecord,
+        Deal,
+        EvidenceEvent,
+        GoldenLabel,
+        GoldenRun,
+        Launch,
+        Outcome,
+        PanicAlert,
+        PanicWatch,
+        PipelineRun,
+        SourceRecord,
+    )
+
+    # FK-safe order: children before parents. Every delete runs in the
+    # same transaction — a failure rolls back the whole wipe.
+    counts: dict[str, int] = {}
+    for model in (
+        # Depends on Draft.
+        Outcome,
+        # Depends on Business (and/or Campaign).
+        GoldenLabel, GoldenRun, CostLedger, CrmSync,
+        PanicAlert,
+        Deal, Launch, Draft, ScoreSnapshot,
+        ConversationMessage, CallTask, CustomerRecord,
+        EvidenceEvent, SourceRecord, PipelineRun,
+        # Parents.
+        PanicWatch, Campaign, Business,
+    ):
+        n = session.execute(sql_delete(model)).rowcount or 0
+        counts[model.__tablename__] = int(n)
+
+    session.commit()
+    total = sum(counts.values())
+    return RedirectResponse(
+        url=f"/ui/campaigns?reset={total}", status_code=303
+    )
+
+
 @router.post("/admin/wipe-demo", dependencies=[UiAuthDep])
 def admin_wipe_demo(session: Annotated[Session, SessDep]) -> RedirectResponse:
     """Delete all seeded demo evidence (detector_version='vdemo-0.1').

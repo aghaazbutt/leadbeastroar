@@ -252,6 +252,11 @@
       {% if request.query_params.get('deleted') is not none %}
         <div class="panel p-3 border-l-4 border-emerald-600 bg-emerald-50 text-sm">✓ Campaign deleted.</div>
       {% endif %}
+      {% if request.query_params.get('reset') %}
+        <div class="panel p-3 border-l-4 border-red-600 bg-red-50 text-sm">
+          ✓ Reset complete — deleted {{ request.query_params.get('reset') }} row(s). Users, packs, and offers kept.
+        </div>
+      {% endif %}
 
       <div class="panel p-5 text-sm">
         <h2 class="font-semibold mb-3">What this campaign will do</h2>
@@ -294,6 +299,19 @@
               onsubmit="return confirm('Delete every evidence row with detector_version=vdemo-0.1? Real detector output is untouched.');">
           <button class="btn-ghost w-full text-red-700 text-xs">Wipe seeded demo evidence</button>
         </form>
+
+        <div class="mt-4 pt-4 border-t" style="border-color:var(--line)">
+          <div class="text-xs font-semibold text-red-700 mb-1">Danger zone</div>
+          <p class="text-slate-600 mb-2 text-xs">
+            Nuke all operational data: campaigns, businesses, evidence,
+            drafts, deals, panic watches/alerts, conversations, sources.
+            Preserves users, packs, offers.
+          </p>
+          <form method="post" action="/ui/admin/reset-all"
+                onsubmit="return confirm('NUKE EVERYTHING? This deletes all campaigns, businesses, evidence, drafts, deals, panic alerts, and conversations. Users / packs / offers stay. Cannot be undone.') &amp;&amp; confirm('Really? Last chance.');">
+            <button class="w-full bg-red-600 text-white rounded px-3 py-1.5 text-xs font-semibold">Reset all operational data</button>
+          </form>
+        </div>
       </div>
     </div>
   </div>
