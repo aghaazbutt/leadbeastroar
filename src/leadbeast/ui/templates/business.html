@@ -45,6 +45,28 @@
     </div>
   {% endif %}
 
+  {# Big empty-state banner when NO detector has written evidence yet.
+     Prevents the "every tile says Needs check" trap. #}
+  {% if not evidence %}
+    <div class="panel p-5 border-l-4 bg-amber-50" style="border-color:#d97706">
+      <div class="flex items-start justify-between gap-6">
+        <div>
+          <div class="font-semibold text-amber-900">This business hasn't been scanned yet.</div>
+          <div class="text-sm text-amber-800 mt-1">
+            The Social media, Problems found, and Agency opportunities panels below
+            are empty because no detector has run against <b>{{ biz.name }}</b> yet.
+            Click <b>Run detectors now</b> to scan — 21 detectors will fire in
+            one pass{% if not biz.website %} (social lookup will fall back to a
+            web search since this business has no website on record){% endif %}.
+          </div>
+        </div>
+        <form method="post" action="/ui/business/{{ biz.id }}/run-pipeline">
+          <button type="submit" class="btn-primary whitespace-nowrap">▶ Run detectors now</button>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+
   <!-- HEADER ========================================================= -->
   <div class="flex items-start justify-between">
     <div>

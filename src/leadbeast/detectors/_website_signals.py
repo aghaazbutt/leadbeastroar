@@ -98,9 +98,14 @@ class SchemaOnSiteDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         found_jsonld = bool(_JSONLD_RE.search(html))
         found_microdata = bool(_MICRODATA_RE.search(html))
         if found_jsonld or found_microdata:
@@ -134,9 +139,14 @@ class ChatbotPresentDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         for name, rx in _CHAT_SIGS:
             if rx.search(html):
                 return [_row(self.signal, EvidenceState.OBSERVED_YES,
@@ -168,9 +178,14 @@ class AnalyticsInstalledDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         vendors = [name for name, rx in _ANALYTICS_SIGS if rx.search(html)]
         if vendors:
             return [_row(self.signal, EvidenceState.OBSERVED_YES,
@@ -199,9 +214,14 @@ class BlogPresentDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         for rx in _BLOG_SIGS:
             if rx.search(html):
                 return [_row(self.signal, EvidenceState.OBSERVED_YES,
@@ -230,9 +250,14 @@ class EmailSignupDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         has_input = bool(_EMAIL_INPUT_RE.search(html))
         has_copy = bool(_SUBSCRIBE_RE.search(html))
         if has_input and has_copy:
@@ -268,9 +293,14 @@ class PaidAdsSeenDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        _, html = await get_html(business.get("website"))  # type: ignore[arg-type]
+        website = business.get("website")
+        if not website:
+            return [_row(self.signal, EvidenceState.NOT_DETECTED,
+                         {"reason": "no website on record · can't scan"})]
+        _, html = await get_html(website)  # type: ignore[arg-type]
         if html is None:
-            return [_row(self.signal, EvidenceState.UNKNOWN, {"reason": "site not fetched"})]
+            return [_row(self.signal, EvidenceState.UNKNOWN,
+                         {"reason": "website unreachable"})]
         matches = [name for name, rx in _AD_SIGS if rx.search(html)]
         if matches:
             return [_row(self.signal, EvidenceState.OBSERVED_YES,

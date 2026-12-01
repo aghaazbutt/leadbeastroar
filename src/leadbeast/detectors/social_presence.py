@@ -50,26 +50,86 @@ class SocialPresenceDetector:
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
         website = business.get("website")
-        if not website or not isinstance(website, str):
-            return [
-                self._row("facebook_posts_90d", EvidenceState.UNKNOWN,
-                          {"reason": "no website to scan"}),
-                self._row("instagram_posts_90d", EvidenceState.UNKNOWN,
-                          {"reason": "no website to scan"}),
-            ]
+        name = str(business.get("name", "")).strip()
+        city = str(business.get("city", "")).strip()
 
-        html = await self._fetch_html(website)
-        fb_url = self._first_match(_FB_RE, html)
-        ig_url = self._first_match(_IG_RE, html)
+        fb_url: str | None = None
+        ig_url: str | None = None
+        source_hint = ""
+
+        # Path A — site HTML scrape (fastest, truthful).
+        if website and isinstance(website, str):
+            html = await self._fetch_html(website)
+            fb_url = self._first_match(_FB_RE, html)
+            ig_url = self._first_match(_IG_RE, html)
+            source_hint = "site_scan"
+
+        # Path B — web search fallback when the biz has no website OR the
+        # site didn't link out. Uses DuckDuckGo HTML (no API key). This is
+        # the fix for the "Fruverdi has no website so Needs check forever"
+        # case the operator hit on screen.
+        if fb_url is None and name:
+            fb_url = await self._web_search_social("facebook.com", name, city)
+            if fb_url:
+                source_hint = "web_search" if not source_hint else source_hint + "+web_search"
+        if ig_url is None and name:
+            ig_url = await self._web_search_social("instagram.com", name, city)
+            if ig_url:
+                source_hint = "web_search" if not source_hint else source_hint + "+web_search"
 
         fb_result = await self._classify_platform("Facebook", fb_url, business)
         ig_result = await self._classify_platform("Instagram", ig_url, business)
+        # Carry the discovery source into evidence so UI can explain WHY the
+        # result reads the way it does.
+        fb_result["value"]["source"] = source_hint or "none"
+        ig_result["value"]["source"] = source_hint or "none"
+
         return [
             self._row("facebook_posts_90d", fb_result["state"], fb_result["value"],
                       ai_extracted=fb_result.get("ai_extracted", False)),
             self._row("instagram_posts_90d", ig_result["state"], ig_result["value"],
                       ai_extracted=ig_result.get("ai_extracted", False)),
         ]
+
+    async def _web_search_social(
+        self, domain: str, name: str, city: str
+    ) -> str | None:
+        """DuckDuckGo HTML search for a social URL on `domain`. No API key."""
+        import urllib.parse
+
+        q_parts = [f"site:{domain}", f'"{name}"']
+        if city:
+            q_parts.append(f'"{city}"')
+        q = urllib.parse.quote(" ".join(q_parts))
+        url = f"https://duckduckgo.com/html/?q={q}&kl=us-en"
+        try:
+            async with make_client() as client:
+                resp = await client.get(url)
+            if not (200 <= resp.status_code < 400):
+                return None
+            text = resp.text
+        except Exception:
+            return None
+
+        # DDG rewrites result URLs through /l/?uddg=<encoded>. Strip the wrapper.
+        wrap_rx = re.compile(
+            r'/l/\?[^"]*uddg=([^"&]+)', re.IGNORECASE,
+        )
+        for m in wrap_rx.finditer(text):
+            try:
+                target = urllib.parse.unquote(m.group(1))
+            except Exception:
+                continue
+            if domain in target.lower():
+                return target
+
+        # Fallback: plain inline URL match.
+        plain_rx = re.compile(
+            rf"https?://(?:www\.)?{re.escape(domain)}/[A-Za-z0-9._\-/?=&%]+",
+            re.IGNORECASE,
+        )
+        m = plain_rx.search(text)
+        return m.group(0) if m else None
 
     # --- helpers --------------------------------------------------------
 
