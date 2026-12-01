@@ -63,7 +63,11 @@ from leadbeast.clients import (
     status_for_business,
     status_map_for_businesses,
 )
-from leadbeast.panic import evaluate_watch, evaluate_all_watches
+from leadbeast.panic import (
+    escalate_pending_alerts,
+    evaluate_all_watches,
+    evaluate_watch,
+)
 
 router = APIRouter(prefix="/ui", tags=["ui"])
 
@@ -140,6 +144,7 @@ def opportunities(
     session: Annotated[Session, SessDep],
     cls: str | None = None,
     campaign: str | None = None,
+    show_unscored: str | None = None,
 ) -> HTMLResponse:
     campaigns = list(
         session.execute(
@@ -187,7 +192,23 @@ def opportunities(
     elif cls and cls.upper() in valid:
         stmt = stmt.where(ScoreSnapshot.lead_class == LeadClass(cls.upper()))
 
+    # Default behaviour (post-campaign-delete fix): hide businesses that have no
+    # score snapshot so stale biz rows don't clutter the view after a campaign
+    # is deleted. Pass ?show_unscored=1 to see them again.
+    include_unscored = show_unscored == "1"
+    if not include_unscored:
+        stmt = stmt.where(ScoreSnapshot.id.is_not(None))
+
     rows = session.execute(stmt).all()
+
+    unscored_count = int(
+        session.execute(
+            select(func.count(Business.id))
+            .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+            .where(ScoreSnapshot.id.is_(None))
+        ).scalar_one()
+        or 0
+    )
 
     pending_count = int(
         session.execute(
@@ -291,6 +312,8 @@ def opportunities(
                 if active_campaign
                 else None
             ),
+            "include_unscored": include_unscored,
+            "unscored_count": unscored_count,
             "nav_active": "opportunities",
         },
     )
@@ -1108,30 +1131,82 @@ def campaigns_create(
 
 @router.post("/campaigns/{campaign_id}/delete", dependencies=[UiAuthDep])
 def campaigns_delete(
-    campaign_id: uuid.UUID, session: Annotated[Session, SessDep]
+    campaign_id: uuid.UUID,
+    session: Annotated[Session, SessDep],
+    prune_orphans: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
-    """Delete a campaign and every row that references it.
+    """Delete a campaign + every row that references it.
 
-    Businesses themselves are shared and stay; only campaign-scoped
-    drafts, snapshots, evidence, pipeline runs, call tasks, and
-    conversation messages are removed.
+    Cascade deletes (campaign-scoped tables):
+        ScoreSnapshot, Draft, Deal, Launch, PipelineRun
+
+    Optional orphan-biz prune (when `prune_orphans=1` form param is set):
+        After the cascade above runs, drop any Business that has NO remaining
+        snapshot anywhere (= it was only ever scored by this campaign), along
+        with its evidence_event / call_task / conversation / panic_alert /
+        customer_record / source_record rows.
+
+    If `prune_orphans` is NOT set, Business rows stay — they can reappear
+    in a new campaign later.
     """
     from sqlalchemy import delete as sql_delete
 
-    from leadbeast.db.models import PipelineRun
+    from leadbeast.db.models import (
+        CallTask,
+        ConversationMessage,
+        CustomerRecord,
+        Deal,
+        EvidenceEvent,
+        Launch,
+        PanicAlert,
+        PipelineRun,
+        SourceRecord,
+    )
 
     c = session.get(Campaign, campaign_id)
     if c is None:
         return RedirectResponse(url="/ui/campaigns?err=notfound", status_code=303)
 
-    # Only wipe rows that are actually campaign-scoped. EvidenceEvent, CallTask,
-    # ConversationMessage, PanicAlert are business-scoped (shared across
-    # campaigns), so we leave them. Trying to filter them by campaign_id throws.
-    for model in (Draft, ScoreSnapshot, PipelineRun):
+    # 1. Cascade campaign-scoped tables.
+    for model in (Draft, ScoreSnapshot, Deal, Launch, PipelineRun):
         session.execute(sql_delete(model).where(model.campaign_id == campaign_id))
+
+    pruned_biz = 0
+    if prune_orphans == "1":
+        # 2. Find businesses with no remaining snapshot — i.e. only ever
+        #    scored by the campaign we just emptied.
+        orphan_ids = [
+            r[0]
+            for r in session.execute(
+                select(Business.id)
+                .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+                .where(ScoreSnapshot.id.is_(None))
+            ).all()
+        ]
+        if orphan_ids:
+            # 3. Wipe business-scoped dependents of those orphans.
+            for dep in (
+                EvidenceEvent,
+                CallTask,
+                ConversationMessage,
+                PanicAlert,
+                CustomerRecord,
+                SourceRecord,
+            ):
+                session.execute(
+                    sql_delete(dep).where(dep.business_id.in_(orphan_ids))
+                )
+            session.execute(
+                sql_delete(Business).where(Business.id.in_(orphan_ids))
+            )
+            pruned_biz = len(orphan_ids)
+
     session.delete(c)
     session.commit()
-    return RedirectResponse(url="/ui/campaigns?deleted=1", status_code=303)
+    suffix = f"&pruned={pruned_biz}" if pruned_biz else ""
+    return RedirectResponse(
+        url=f"/ui/campaigns?deleted=1{suffix}", status_code=303
+    )
 
 
 @router.post("/admin/wipe-demo", dependencies=[UiAuthDep])
@@ -1418,6 +1493,10 @@ def conversation_add_note(
 def panic(
     request: Request, session: Annotated[Session, SessDep]
 ) -> HTMLResponse:
+    # v3.7 audit #5 — opportunistically escalate stale NEW alerts on each
+    # inbox load so the ladder advances even without a background worker.
+    escalate_pending_alerts(session)
+
     watches = list(
         session.execute(
             select(PanicWatch).order_by(PanicWatch.enabled.desc(), PanicWatch.created_at.desc())
@@ -1430,8 +1509,10 @@ def panic(
             .join(PanicWatch, PanicWatch.id == PanicAlert.watch_id)
             .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
             .order_by(
-                # NEW alerts first, then by recency
+                # NEW alerts first, highest-escalation NEW alerts above those,
+                # then by recency.
                 (PanicAlert.status != PanicAlertStatus.NEW).asc(),
+                PanicAlert.escalation_level.desc(),
                 PanicAlert.created_at.desc(),
             )
             .limit(100)
@@ -1469,6 +1550,7 @@ def panic(
                 "aspect": alert.aspect,
                 "pressure": alert.pressure,
                 "direction": alert.direction,
+                "escalation_level": alert.escalation_level,
             }
         )
 
@@ -1591,6 +1673,7 @@ def panic_watch_delete(
 
 @router.post("/panic/evaluate")
 def panic_evaluate(session: Annotated[Session, SessDep]) -> RedirectResponse:
+    escalate_pending_alerts(session)
     inserted = evaluate_all_watches(session)
     return RedirectResponse(url=f"/ui/panic?evaluated={inserted}", status_code=303)
 
@@ -1759,6 +1842,7 @@ def map_view(
                     "id": str(biz.id),
                     "name": biz.name,
                     "city": biz.city,
+                    "region": biz.region,
                     "category": biz.category,
                     "phone": biz.phone,
                     "website": biz.website,
@@ -1769,6 +1853,20 @@ def map_view(
                     "lead_class": snap.lead_class.value if snap else None,
                 }
             )
+
+    # Audit #4: "Save as Panic Watch" needs the map's scope. Derive dominant
+    # city/region from results so the saved watch matches what the operator sees.
+    dominant_city: str | None = None
+    dominant_region: str | None = None
+    if results:
+        from collections import Counter
+
+        city_counts = Counter(r["city"] for r in results if r["city"])
+        region_counts = Counter(r["region"] for r in results if r["region"])
+        if city_counts:
+            dominant_city = city_counts.most_common(1)[0][0]
+        if region_counts:
+            dominant_region = region_counts.most_common(1)[0][0]
 
     categories = [
         c
@@ -1796,6 +1894,8 @@ def map_view(
             "results": results,
             "searched": searched,
             "campaigns": _list_active_campaigns(session),
+            "dominant_city": dominant_city,
+            "dominant_region": dominant_region,
         },
     )
 

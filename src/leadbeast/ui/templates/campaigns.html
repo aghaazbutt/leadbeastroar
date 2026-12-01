@@ -23,6 +23,19 @@
     </div>
   </div>
 
+  {# ---------- Delete success banner ---------- #}
+  {% if request.query_params.get('deleted') %}
+    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm text-emerald-900">
+      ✓ Campaign deleted — its drafts, scores, deals, launches, and pipeline runs are gone.
+      {% if request.query_params.get('pruned') %}
+        Also removed <b>{{ request.query_params.get('pruned') }}</b> business(es) that
+        only existed in that campaign. They've been cleared from Opportunities.
+      {% else %}
+        Businesses it had in common with other campaigns were kept.
+      {% endif %}
+    </div>
+  {% endif %}
+
   {# ---------- Error banners ---------- #}
   {% set err = request.query_params.get('err') %}
   {% if err %}
@@ -192,10 +205,30 @@
                 </td>
                 <td class="py-2 text-slate-500">{{ c.created_at.strftime("%Y-%m-%d") }}</td>
                 <td class="py-2 pr-5 text-right">
-                  <form method="post" action="/ui/campaigns/{{ c.id }}/delete" class="inline"
-                        onsubmit="return confirm('Delete campaign &quot;{{ c.name }}&quot; and ALL its drafts, scores, calls, and conversations? Cannot be undone.');">
-                    <button type="submit" class="text-xs text-red-600 hover:underline">Delete</button>
-                  </form>
+                  <details class="inline-block text-left relative">
+                    <summary class="text-xs text-red-600 hover:underline cursor-pointer list-none">Delete</summary>
+                    <form method="post" action="/ui/campaigns/{{ c.id }}/delete"
+                          class="absolute right-0 mt-1 z-10 bg-white border rounded-lg p-3 w-72 shadow-lg text-left"
+                          style="border-color:var(--line)"
+                          onsubmit="return confirm('Delete campaign &quot;{{ c.name }}&quot; now?');">
+                      <div class="text-xs text-slate-700 mb-2">
+                        Removes this campaign's drafts, scores, deals, launches, and pipeline runs.
+                      </div>
+                      <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer mb-3">
+                        <input type="checkbox" name="prune_orphans" value="1" class="accent-red-600 mt-0.5">
+                        <span>
+                          <b>Also delete businesses that only exist in this campaign</b>
+                          <span class="block text-slate-500">
+                            They'll vanish from Opportunities. Businesses scored by any
+                            other campaign are kept.
+                          </span>
+                        </span>
+                      </label>
+                      <button type="submit" class="w-full text-xs rounded bg-red-600 text-white py-1.5 font-medium">
+                        Delete campaign
+                      </button>
+                    </form>
+                  </details>
                 </td>
               </tr>
             {% else %}

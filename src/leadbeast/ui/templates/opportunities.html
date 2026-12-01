@@ -12,6 +12,14 @@
         {% else %}
           Ranked by chance of paying. Showing all campaigns.
         {% endif %}
+        {% if unscored_count and not include_unscored %}
+          · {{ unscored_count }} unscored hidden ·
+          <a href="?show_unscored=1{% if active_campaign %}&campaign={{ active_campaign.id }}{% endif %}"
+             class="underline">show them</a>
+        {% elif include_unscored %}
+          · <a href="?{% if active_campaign %}campaign={{ active_campaign.id }}{% endif %}"
+                class="underline">hide unscored</a>
+        {% endif %}
       </p>
     </div>
     <div class="flex items-center gap-2">
