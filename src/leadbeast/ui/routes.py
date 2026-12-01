@@ -2082,6 +2082,11 @@ async def map_ingest(
                 )
             ).scalar_one_or_none()
             if existing is not None:
+                # Business is already in the DB from an earlier ingest. We
+                # still need it scored against the current campaign, so queue
+                # the pipeline for the existing business.
+                if existing.business_id is not None:
+                    new_business_ids.append(existing.business_id)
                 continue
             sr = SourceRecord(
                 source_key=rec.source_key,
@@ -2142,8 +2147,12 @@ async def map_ingest(
         import structlog
         structlog.get_logger("ui").warning("auto_pipeline_defer_failed", error=str(exc))
 
+    enrolled = len(new_business_ids)
     return RedirectResponse(
-        url=f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}&ingested={new_count}&queued={queued}",
+        url=(
+            f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}"
+            f"&ingested={new_count}&enrolled={enrolled}&queued={queued}"
+        ),
         status_code=status.HTTP_303_SEE_OTHER,
     )
 

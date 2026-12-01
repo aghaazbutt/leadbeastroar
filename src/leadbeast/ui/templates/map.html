@@ -31,10 +31,17 @@
       {% else %}{{ ierr }}{% endif %}
     </div>
   {% endif %}
-  {% if request.query_params.get('ingested') %}
+  {% if request.query_params.get('enrolled') or request.query_params.get('ingested') %}
+    {% set new = request.query_params.get('ingested', '0') %}
+    {% set total = request.query_params.get('enrolled', new) %}
+    {% set q = request.query_params.get('queued', '0') %}
     <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
-      ✓ Ingested <b>{{ request.query_params.get('ingested') }}</b> new businesses into the selected campaign.
-      {% set q = request.query_params.get('queued') %}
+      ✓ Enrolled <b>{{ total }}</b> business(es) into the selected campaign
+      {% if new != '0' and new != total %}
+        (<b>{{ new }}</b> new, {{ (total|int) - (new|int) }} already in the DB from an earlier ingest).
+      {% else %}
+        ({{ new }} new).
+      {% endif %}
       {% if q and q != '0' %}
         Detect / score / draft jobs queued for <b>{{ q }}</b> — the worker is running them in the background.
         Refresh <a class="underline" href="/ui/opportunities">Opportunities</a> in a minute.
