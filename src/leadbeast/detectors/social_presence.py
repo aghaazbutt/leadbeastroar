@@ -75,61 +75,46 @@ class SocialPresenceDetector:
             if ig_url:
                 source_hint = "web_search" if not source_hint else source_hint + "+web_search"
 
-        # Path C — AI fallback. DuckDuckGo often returns 403 (seen in prod
-        # logs) and lots of real businesses don't link their social from
-        # the site either. Instead of recording "None found", ask the LLM
-        # whether this business plausibly maintains an active social
-        # presence based on brand recognition + category + city.
+        # Path C — AI fallback from the SHARED per-business audit cache
+        # (populated once at the top of detect_stage; no extra LLM call
+        # per detector). Keeps us under Groq rate limits.
         fb_ai_inference = None
         ig_ai_inference = None
-        if fb_url is None or ig_url is None:
-            from leadbeast.detectors._ai_validate import ai_validate_signal
+        audit = business.get("_ai_audit") if isinstance(business.get("_ai_audit"), dict) else None
+        if audit and (fb_url is None or ig_url is None):
+            def _from_audit(key: str) -> dict | None:
+                slot = audit.get(key)
+                if not isinstance(slot, dict):
+                    return None
+                ans = str(slot.get("answer", "UNKNOWN")).upper().strip()
+                reason = str(slot.get("reason", "")).strip() or "no rationale"
+                reason = reason[:280]
+                if ans == "YES":
+                    state = EvidenceState.OBSERVED_YES
+                elif ans == "NO":
+                    state = EvidenceState.OBSERVED_NO
+                else:
+                    state = EvidenceState.UNKNOWN
+                return {
+                    "state": state,
+                    "value": {
+                        "url": None,
+                        "found": ans == "YES",
+                        "activity": "likely" if ans == "YES" else "unknown",
+                        "ai_reason": reason,
+                    },
+                    "ai_extracted": True,
+                    "ai_span": reason,
+                }
+
             if fb_url is None:
-                fb_ai = await ai_validate_signal(
-                    business=business,
-                    signal="_fb_inferred",
-                    question=(
-                        "Does this business plausibly maintain an active Facebook "
-                        "page where it posts at least once a month? YES for named "
-                        "restaurants/retail/service brands; NO for obviously B2B or "
-                        "no-website micro-businesses; UNKNOWN otherwise."
-                    ),
-                )
-                fb_ai_inference = {
-                    "state": fb_ai.state,
-                    "value": {
-                        "url": None,
-                        "found": fb_ai.state.value == "observed_yes",
-                        "activity": "likely" if fb_ai.state.value == "observed_yes" else "unknown",
-                        "ai_reason": fb_ai.ai_span or "",
-                    },
-                    "ai_extracted": True,
-                    "ai_span": fb_ai.ai_span,
-                }
-                source_hint = "ai_inference" if not source_hint else source_hint + "+ai_inference"
+                fb_ai_inference = _from_audit("facebook_active")
+                if fb_ai_inference:
+                    source_hint = "ai_audit" if not source_hint else source_hint + "+ai_audit"
             if ig_url is None:
-                ig_ai = await ai_validate_signal(
-                    business=business,
-                    signal="_ig_inferred",
-                    question=(
-                        "Does this business plausibly maintain an active Instagram "
-                        "where it posts at least weekly? YES for visual-first brands "
-                        "(restaurants, boutiques, fitness, hospitality); NO for pure "
-                        "B2B/industrial; UNKNOWN otherwise."
-                    ),
-                )
-                ig_ai_inference = {
-                    "state": ig_ai.state,
-                    "value": {
-                        "url": None,
-                        "found": ig_ai.state.value == "observed_yes",
-                        "activity": "likely" if ig_ai.state.value == "observed_yes" else "unknown",
-                        "ai_reason": ig_ai.ai_span or "",
-                    },
-                    "ai_extracted": True,
-                    "ai_span": ig_ai.ai_span,
-                }
-                source_hint = "ai_inference" if not source_hint else source_hint + "+ai_inference"
+                ig_ai_inference = _from_audit("instagram_active")
+                if ig_ai_inference:
+                    source_hint = "ai_audit" if not source_hint else source_hint + "+ai_audit"
 
         fb_result = (
             fb_ai_inference if fb_ai_inference

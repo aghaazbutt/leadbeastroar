@@ -353,94 +353,55 @@ class BacklinksOkDetector:
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        from leadbeast.detectors._ai_validate import ai_validate_signal
-        return [await ai_validate_signal(
-            business=business,
-            signal=self.signal,
-            question=(
-                "Based on the business name, category and website presence, would you "
-                "expect this business to have a healthy inbound-link footprint "
-                "(mentioned on at least 10 independent local directories, review sites "
-                "or press pages)? YES only if the brand is well-known locally or has "
-                "a real website; NO if it's a no-website micro-business; UNKNOWN if "
-                "you can't tell."
-            ),
-            detector_version=self.version,
+        from leadbeast.detectors._ai_validate import ai_signal_from_audit
+        return [ai_signal_from_audit(
+            business=business, signal=self.signal,
+            audit_key="backlinks_ok", detector_version=self.version,
         )]
 
 
 class BrandingConsistentDetector:
     signal = "branding_consistent"
-    version = "ai-0.1.0"
+    version = "ai-0.2.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        from leadbeast.detectors._ai_validate import ai_validate_signal
-        return [await ai_validate_signal(
-            business=business,
-            signal=self.signal,
-            question=(
-                "From the business name and category alone, does the brand feel like it "
-                "has a clear positioning (clear vertical, memorable name, consistent "
-                "voice you'd see across locations/channels)? YES for recognised chains "
-                "or well-branded local businesses; NO for generic-named micro-shops; "
-                "UNKNOWN otherwise."
-            ),
-            detector_version=self.version,
+        from leadbeast.detectors._ai_validate import ai_signal_from_audit
+        return [ai_signal_from_audit(
+            business=business, signal=self.signal,
+            audit_key="branding_consistent", detector_version=self.version,
         )]
 
 
 class AeoNamedDetector:
-    """named_by_ai_chat — would an AI assistant mention this business when
-    asked about its category in its city? We can't actually hit ChatGPT
-    from here, but the same LLM can estimate plausibility based on brand
-    recognisability."""
+    """named_by_ai_chat — reads AEO slot from the per-business AI audit."""
     signal = "named_by_ai_chat"
-    version = "ai-0.1.0"
+    version = "ai-0.2.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        from leadbeast.detectors._ai_validate import ai_validate_signal
-        category = str(business.get("category") or "a local business")
-        city = str(business.get("city") or "its city")
-        return [await ai_validate_signal(
-            business=business,
-            signal=self.signal,
-            question=(
-                f"If someone asks a modern AI assistant 'best {category} in {city}', "
-                f"would THIS business plausibly appear in the shortlist? YES for "
-                "widely-known brands or notable local institutions; NO for generic "
-                "micro-businesses with no clear differentiation; UNKNOWN if you can't tell."
-            ),
-            detector_version=self.version,
+        from leadbeast.detectors._ai_validate import ai_signal_from_audit
+        return [ai_signal_from_audit(
+            business=business, signal=self.signal,
+            audit_key="named_by_ai_chat", detector_version=self.version,
         )]
 
 
 class GeoNamedDetector:
-    """named_in_ai_overview — Google AI Overview appearance. Same inference
-    as AEO but weighted toward Google-specific surfaces (reviews, Maps)."""
+    """named_in_ai_overview — reads GEO slot from the per-business AI audit."""
     signal = "named_in_ai_overview"
-    version = "ai-0.1.0"
+    version = "ai-0.2.0"
     cost_cents = 0
     window_days = 30
     needs_render = False
 
     async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
-        from leadbeast.detectors._ai_validate import ai_validate_signal
-        category = str(business.get("category") or "a local business")
-        city = str(business.get("city") or "its city")
-        return [await ai_validate_signal(
-            business=business,
-            signal=self.signal,
-            question=(
-                f"Would THIS business plausibly appear in the Google AI Overview box "
-                f"for a query like 'best {category} in {city}'? YES for well-reviewed "
-                "or well-known locations; NO for obscure micro-businesses; UNKNOWN "
-                "when there's not enough signal."
-            ),
-            detector_version=self.version,
+        from leadbeast.detectors._ai_validate import ai_signal_from_audit
+        return [ai_signal_from_audit(
+            business=business, signal=self.signal,
+            audit_key="named_in_ai_overview", detector_version=self.version,
         )]

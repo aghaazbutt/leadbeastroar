@@ -235,6 +235,19 @@ async def detect_stage(
             "category": biz.category,
             "source_records": source_records,
         }
+
+        # One short AI prompt per business covers every AI-inferable
+        # signal at once (backlinks, branding, AEO, GEO, FB/IG activity).
+        # Each AI-backed detector reads its own slot instead of making
+        # its own LLM call — 6× fewer requests + stays under Groq's rate
+        # limit. Cache attached to the shared business_blob dict.
+        from leadbeast.detectors._ai_audit import audit_business
+
+        try:
+            business_blob["_ai_audit"] = await audit_business(business_blob)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ai_audit.outer_error", error=str(exc))
+            business_blob["_ai_audit"] = {}
         written = 0
         for DetectorCls in ALL_DETECTORS:
             det = DetectorCls()
