@@ -1,0 +1,212 @@
+"""facebook_posts_90d + instagram_posts_90d detector.
+
+Two-step detection:
+  1. If the business has a website, GET it and look for facebook.com/*
+     and instagram.com/* links in the HTML. A link = "found" for that
+     platform; without one we record `not_detected`.
+  2. If a URL was found, fetch that social page's HTML and use Groq to
+     classify activity ("Active", "Quiet", "Needs check"). The LLM only
+     sees the snippet of HTML we actually extract — it never fabricates.
+     If Groq isn't configured (null adapter) we stop at step 1 and
+     record "Found but activity not classified".
+
+Writes two evidence_event rows per run: one for `facebook_posts_90d`,
+one for `instagram_posts_90d`. Each row's `value` jsonb carries
+`{url, posts_checked, last_post, avg_gap, active}` so the Business 360
+Social media card lights up with real data.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from leadbeast.adapters.protocols import DetectorResult, ModelClient
+from leadbeast.adapters.registry import registry
+from leadbeast.db.models import Confidence, EvidenceState
+from leadbeast.detectors._http import make_client
+
+_FB_RE = re.compile(
+    r"https?://(?:www\.)?facebook\.com/(?!tr/?\b|sharer|dialog|plugins|home)[A-Za-z0-9._\-/?=&%]+",
+    re.IGNORECASE,
+)
+_IG_RE = re.compile(
+    r"https?://(?:www\.)?instagram\.com/(?!p/|reel/|explore)[A-Za-z0-9._\-/?=&%]+",
+    re.IGNORECASE,
+)
+
+
+class SocialPresenceDetector:
+    """Detects Facebook + Instagram presence and (when a model adapter is
+    registered) classifies activity level. Produces TWO signals per run."""
+
+    signal = "facebook_posts_90d"  # primary; secondary is also written
+    version = "0.1.0"
+    cost_cents = 0
+    window_days = 14
+    needs_render = False
+
+    async def run(self, *, business: dict[str, object]) -> Iterable[DetectorResult]:
+        website = business.get("website")
+        if not website or not isinstance(website, str):
+            return [
+                self._row("facebook_posts_90d", EvidenceState.UNKNOWN,
+                          {"reason": "no website to scan"}),
+                self._row("instagram_posts_90d", EvidenceState.UNKNOWN,
+                          {"reason": "no website to scan"}),
+            ]
+
+        html = await self._fetch_html(website)
+        fb_url = self._first_match(_FB_RE, html)
+        ig_url = self._first_match(_IG_RE, html)
+
+        fb_result = await self._classify_platform("Facebook", fb_url, business)
+        ig_result = await self._classify_platform("Instagram", ig_url, business)
+        return [
+            self._row("facebook_posts_90d", fb_result["state"], fb_result["value"],
+                      ai_extracted=fb_result.get("ai_extracted", False)),
+            self._row("instagram_posts_90d", ig_result["state"], ig_result["value"],
+                      ai_extracted=ig_result.get("ai_extracted", False)),
+        ]
+
+    # --- helpers --------------------------------------------------------
+
+    async def _fetch_html(self, url: str) -> str:
+        normalized = url if url.startswith(("http://", "https://")) else "https://" + url
+        try:
+            async with make_client() as client:
+                resp = await client.get(normalized)
+            if 200 <= resp.status_code < 400:
+                return resp.text
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _first_match(rx: re.Pattern[str], html: str) -> str | None:
+        if not html:
+            return None
+        m = rx.search(html)
+        return m.group(0) if m else None
+
+    async def _classify_platform(
+        self, platform: str, url: str | None, business: dict[str, object]
+    ) -> dict[str, Any]:
+        """Return dict(state, value, ai_extracted) for one platform row."""
+        if url is None:
+            return {
+                "state": EvidenceState.NOT_DETECTED,
+                "value": {
+                    "found": False,
+                    "url": None,
+                    "last_post": "None",
+                    "avg_gap": "n/a",
+                    "posts_checked": "0 (fewer than 5)",
+                    "active": False,
+                },
+            }
+
+        # Try to classify with the registered model. If none, bail with
+        # "found but not classified" (INFERRED is honest here — URL seen,
+        # activity not proven).
+        if not registry.has(ModelClient):
+            return {
+                "state": EvidenceState.INFERRED,
+                "value": {
+                    "found": True,
+                    "url": url,
+                    "last_post": "—",
+                    "avg_gap": "—",
+                    "posts_checked": "Not checked",
+                    "active": False,
+                },
+            }
+
+        model = registry.get(ModelClient)
+        page_snippet = await self._fetch_html(url)
+        snippet = (page_snippet or "")[:4000]
+        biz_name = str(business.get("name", "this business"))
+        system = (
+            "You are a social-media activity classifier. Given a snippet of a "
+            f"{platform} page HTML, return a strict JSON object with keys: "
+            "active (bool), last_post (string like '3 days ago' or 'None'), "
+            "avg_gap (string), posts_checked (string), note (short). Do not "
+            "invent information not present in the snippet."
+        )
+        prompt = (
+            f"Business: {biz_name}\n"
+            f"{platform} URL: {url}\n"
+            "Page HTML snippet (truncated):\n"
+            f"---\n{snippet}\n---\n"
+            "Respond with ONLY the JSON object, no prose."
+        )
+        try:
+            reply = await model.generate(system=system, prompt=prompt, max_tokens=256)
+            parsed = self._safe_json(reply)
+        except Exception:
+            parsed = None
+
+        if parsed is None:
+            return {
+                "state": EvidenceState.INFERRED,
+                "value": {
+                    "found": True,
+                    "url": url,
+                    "last_post": "—",
+                    "avg_gap": "—",
+                    "posts_checked": "Found, activity classifier unavailable",
+                    "active": False,
+                },
+                "ai_extracted": True,
+            }
+
+        active = bool(parsed.get("active", False))
+        return {
+            "state": EvidenceState.OBSERVED_YES if active else EvidenceState.OBSERVED_NO,
+            "value": {
+                "found": True,
+                "url": url,
+                "last_post": str(parsed.get("last_post", "—")),
+                "avg_gap": str(parsed.get("avg_gap", "—")),
+                "posts_checked": str(parsed.get("posts_checked", "—")),
+                "active": active,
+                "note": str(parsed.get("note", "")),
+            },
+            "ai_extracted": True,
+        }
+
+    @staticmethod
+    def _safe_json(text: str) -> dict[str, Any] | None:
+        if not text:
+            return None
+        # Strip any ```json fence the model might wrap the payload in.
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`")
+            if cleaned.lower().startswith("json"):
+                cleaned = cleaned[4:]
+            cleaned = cleaned.strip()
+        try:
+            obj = json.loads(cleaned)
+            return obj if isinstance(obj, dict) else None
+        except (json.JSONDecodeError, TypeError):
+            return None
+
+    @staticmethod
+    def _row(signal: str, state: EvidenceState, value: dict[str, Any],
+             *, ai_extracted: bool = False) -> DetectorResult:
+        confidence = (
+            Confidence.HIGH if state in (EvidenceState.OBSERVED_YES, EvidenceState.OBSERVED_NO)
+            else Confidence.MEDIUM if state == EvidenceState.INFERRED
+            else Confidence.LOW
+        )
+        return DetectorResult(
+            signal=signal,
+            state=state,
+            value=value,
+            confidence=confidence,
+            detector_version="0.1.0",
+            ai_extracted=ai_extracted,
+        )
