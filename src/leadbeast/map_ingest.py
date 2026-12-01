@@ -119,29 +119,8 @@ async def run_map_ingest(
         new_count += 1
     session.commit()
 
-    queued = 0
-    try:
-        from leadbeast.pipeline.app import app as procrastinate_app
-        from leadbeast.pipeline.jobs import job_detect, job_draft, job_score
+    from leadbeast.pipeline.enqueue import enqueue_pipeline_for
 
-        async with procrastinate_app.open_async():
-            for bid in business_ids:
-                run_id = str(uuid.uuid4())
-                await job_detect.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                await job_score.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                await job_draft.defer_async(
-                    business_id=str(bid), campaign_id=campaign_id, run_id=run_id
-                )
-                queued += 1
-    except Exception:  # noqa: BLE001
-        import structlog
-
-        structlog.get_logger("map_ingest").warning(
-            "pipeline_defer_failed", campaign_id=campaign_id
-        )
+    queued = await enqueue_pipeline_for(business_ids, campaign_id)
 
     return {"new": new_count, "enrolled": len(business_ids), "queued": queued}

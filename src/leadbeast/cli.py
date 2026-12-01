@@ -74,6 +74,8 @@ def ingest_csv(path: Path, campaign: str) -> None:
 
 
 async def _ingest_csv(path: Path, campaign_name: str) -> None:
+    from leadbeast.pipeline.enqueue import enqueue_pipeline_for
+
     with SessionLocal() as session:
         c = session.execute(select(Campaign).where(Campaign.name == campaign_name)).scalar_one_or_none()
         if c is None:
@@ -82,6 +84,7 @@ async def _ingest_csv(path: Path, campaign_name: str) -> None:
 
         adapter = CsvSourceAdapter(path)
         count = 0
+        new_business_ids: list = []
         async for rec in adapter.fetch(query={}):
             existing = session.execute(
                 select(SourceRecord).where(
@@ -111,10 +114,11 @@ async def _ingest_csv(path: Path, campaign_name: str) -> None:
             )
             session.add(sr)
             session.flush()
-            resolve_business(session, source_record_id=sr.id)
+            new_business_ids.append(resolve_business(session, source_record_id=sr.id))
             count += 1
         session.commit()
-        typer.echo(f"Ingested {count} records into {campaign_name}")
+        queued = await enqueue_pipeline_for(new_business_ids, c.id)
+        typer.echo(f"Ingested {count} records into {campaign_name} · queued {queued} for pipeline")
 
 
 @ingest_app.command("osm")
@@ -142,9 +146,12 @@ async def _ingest_osm(
             typer.echo(f"Campaign '{campaign_name}' not found", err=True)
             raise typer.Exit(code=2)
 
+        from leadbeast.pipeline.enqueue import enqueue_pipeline_for
+
         adapter = OsmOverpassAdapter()
         count = 0
         skipped = 0
+        new_business_ids: list = []
         async for rec in adapter.fetch(
             query={"lat": lat, "lon": lon, "radius_m": radius_m, "categories": categories}
         ):
@@ -177,10 +184,14 @@ async def _ingest_osm(
             )
             session.add(sr)
             session.flush()
-            resolve_business(session, source_record_id=sr.id)
+            new_business_ids.append(resolve_business(session, source_record_id=sr.id))
             count += 1
         session.commit()
-        typer.echo(f"Ingested {count} new, skipped {skipped} duplicate into {campaign_name}")
+        queued = await enqueue_pipeline_for(new_business_ids, c.id)
+        typer.echo(
+            f"Ingested {count} new, skipped {skipped} duplicate into {campaign_name} "
+            f"· queued {queued} for pipeline"
+        )
 
 
 @ingest_app.command("places")
@@ -224,8 +235,11 @@ async def _ingest_places(
         if keyword:
             q["keyword"] = keyword
 
+        from leadbeast.pipeline.enqueue import enqueue_pipeline_for
+
         count = 0
         skipped = 0
+        new_business_ids: list = []
         async for rec in adapter.fetch(query=q):
             existing = session.execute(
                 select(SourceRecord).where(
@@ -256,10 +270,14 @@ async def _ingest_places(
             )
             session.add(sr)
             session.flush()
-            resolve_business(session, source_record_id=sr.id)
+            new_business_ids.append(resolve_business(session, source_record_id=sr.id))
             count += 1
         session.commit()
-        typer.echo(f"Ingested {count} new, skipped {skipped} duplicate into {campaign_name}")
+        queued = await enqueue_pipeline_for(new_business_ids, c.id)
+        typer.echo(
+            f"Ingested {count} new, skipped {skipped} duplicate into {campaign_name} "
+            f"· queued {queued} for pipeline"
+        )
 
 
 @app.command("run-pipeline")
