@@ -49,7 +49,7 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
         return {}
 
     try:
-        client = registry.resolve(ModelClient)
+        client = registry.get(ModelClient)
     except LookupError:
         return {}
 
