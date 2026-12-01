@@ -1209,6 +1209,59 @@ def campaigns_delete(
     )
 
 
+@router.post("/opportunities/delete-unscored", dependencies=[UiAuthDep])
+def opportunities_delete_unscored(
+    session: Annotated[Session, SessDep],
+) -> RedirectResponse:
+    """Delete every Business with no ScoreSnapshot, plus its biz-scoped deps.
+
+    Mirrors the `prune_orphans=1` branch of campaigns_delete, but as a
+    standalone Opportunities-level sweep. Useful when the operator deleted
+    campaigns without ticking "prune orphans" and is now staring at a page
+    full of leftover businesses.
+
+    Scored businesses (anything with even one snapshot anywhere) are
+    untouched.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    from leadbeast.db.models import (
+        CallTask,
+        ConversationMessage,
+        CustomerRecord,
+        EvidenceEvent,
+        PanicAlert,
+        SourceRecord,
+    )
+
+    orphan_ids = [
+        r[0]
+        for r in session.execute(
+            select(Business.id)
+            .outerjoin(ScoreSnapshot, ScoreSnapshot.business_id == Business.id)
+            .where(ScoreSnapshot.id.is_(None))
+        ).all()
+    ]
+    if not orphan_ids:
+        return RedirectResponse(url="/ui/opportunities?wiped=0", status_code=303)
+
+    for dep in (
+        EvidenceEvent,
+        CallTask,
+        ConversationMessage,
+        PanicAlert,
+        CustomerRecord,
+        SourceRecord,
+    ):
+        session.execute(sql_delete(dep).where(dep.business_id.in_(orphan_ids)))
+    session.execute(sql_delete(Business).where(Business.id.in_(orphan_ids)))
+    session.commit()
+
+    return RedirectResponse(
+        url=f"/ui/opportunities?wiped={len(orphan_ids)}", status_code=303
+    )
+
+
 @router.post("/admin/wipe-demo", dependencies=[UiAuthDep])
 def admin_wipe_demo(session: Annotated[Session, SessDep]) -> RedirectResponse:
     """Delete all seeded demo evidence (detector_version='vdemo-0.1').
