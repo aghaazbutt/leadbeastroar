@@ -48,10 +48,25 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
     if not name:
         return {}
 
+    # Build the fallback chain: try the primary (Groq) first — fast when
+    # it works; if it 429s or any other error bubbles up, retry the
+    # same prompt against Gemini. Either provider on its own hits
+    # ~70% rate-limit under our burst pattern; the two in series cover
+    # each other's quotas.
+    from leadbeast.adapters.model.gemini import GeminiModel
+    from leadbeast.config import get_settings
+
+    settings = get_settings()
+    providers: list[ModelClient] = []
     try:
-        client = registry.get(ModelClient)
+        providers.append(registry.get(ModelClient))  # whatever the app registered (usually Groq)
     except LookupError:
+        pass
+    if settings.gemini_api_key:
+        providers.append(GeminiModel())
+    if not providers:
         return {}
+    client = providers[0]  # for the prompt-build block below
 
     category = str(business.get("category") or "").strip() or "unknown category"
     city = str(business.get("city") or "").strip() or "unknown city"
@@ -83,14 +98,26 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
         '}}'
     )
 
-    try:
-        raw = await client.generate(
-            system=system_prompt,
-            prompt=user_prompt,
-            max_tokens=500,
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("ai_audit.llm_error", business=name, error=f"{type(exc).__name__}: {exc}")
+    raw: str = ""
+    last_err: str | None = None
+    for provider in providers:
+        try:
+            raw = await provider.generate(
+                system=system_prompt,
+                prompt=user_prompt,
+                max_tokens=500,
+            )
+            if raw:
+                if provider is not providers[0]:
+                    log.info("ai_audit.fallback_hit", business=name,
+                             provider=getattr(provider, "key", type(provider).__name__))
+                break
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__}: {exc}"
+            # Keep trying the next provider in the chain.
+            continue
+    if not raw:
+        log.warning("ai_audit.all_providers_failed", business=name, error=last_err or "no response")
         return {}
 
     parsed = _extract_json(raw)
