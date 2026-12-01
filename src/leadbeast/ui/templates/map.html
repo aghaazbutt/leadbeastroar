@@ -155,9 +155,17 @@
             <button class="w-full btn-primary">Save as campaign area</button>
           </form>
           <form method="post" action="/ui/panic/watches" class="block">
-            <input type="hidden" name="name" value="Map {{ category or 'any' }} near {{ lat }},{{ lng }}">
+            {% set scope_label = dominant_city or dominant_region or ('near ' ~ lat ~ ',' ~ lng) %}
+            <input type="hidden" name="name" value="{{ category or 'All' }} — {{ scope_label }}">
             {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
-            <button class="w-full btn-ghost">Save as Panic Watch</button>
+            {% if dominant_city %}<input type="hidden" name="city" value="{{ dominant_city }}">{% endif %}
+            {% if dominant_region %}<input type="hidden" name="region" value="{{ dominant_region }}">{% endif %}
+            <button class="w-full btn-ghost" title="Scopes to {{ dominant_city or dominant_region or 'the businesses in this radius' }}">
+              Save as Panic Watch
+              {% if dominant_city or dominant_region %}
+                <span class="text-xs text-slate-500">· {{ dominant_city or dominant_region }}{% if category %} · {{ category }}{% endif %}</span>
+              {% endif %}
+            </button>
           </form>
         </div>
 
@@ -187,8 +195,9 @@
               {% endfor %}
             </select>
             <select name="source" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">
-              <option value="osm">OpenStreetMap (free, broad)</option>
-              <option value="places">Google Places (paid, cleaner)</option>
+              <option value="both" selected>Both sources — OSM + Google Places (merged, best data)</option>
+              <option value="osm">OpenStreetMap only (free, broad)</option>
+              <option value="places">Google Places only (paid, cleaner)</option>
             </select>
             <input name="place_type" type="text" placeholder="Optional: Places type (dentist, lawyer, cafe…)"
                    class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs">

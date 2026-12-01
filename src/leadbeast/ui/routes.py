@@ -1941,21 +1941,32 @@ async def map_ingest(
 
     radius_m = int(max(100.0, min(50000.0, radius_km * 1000.0)))
 
-    if source == "places":
-        adapter = GooglePlacesAdapter()
-        query: dict[str, object] = {
-            "lat": lat, "lon": lng, "radius_m": radius_m, "max_pages": 1,
-        }
-        if place_type:
-            query["type"] = place_type
-    else:
-        adapter = OsmOverpassAdapter()
-        query = {"lat": lat, "lon": lng, "radius_m": radius_m}
+    # v3.7 §2 "free first, paid when it pays" — default is now "both".
+    # OSM gets the breadth; Google Places enriches with phone/website/
+    # rating/hours. The ingest_merge module folds same-business records
+    # from the two sources into one source_record before resolve.
+    osm_query: dict[str, object] = {
+        "lat": lat, "lon": lng, "radius_m": radius_m,
+    }
+    places_query: dict[str, object] = {
+        "lat": lat, "lon": lng, "radius_m": radius_m, "max_pages": 1,
+    }
+    if place_type:
+        places_query["type"] = place_type
+
+    streams = []
+    if source in ("both", "osm"):
+        streams.append(OsmOverpassAdapter().fetch(query=osm_query))
+    if source in ("both", "places"):
+        streams.append(GooglePlacesAdapter().fetch(query=places_query))
+
+    from leadbeast.ingest_merge import merge_streams
 
     new_count = 0
     new_business_ids: list[uuid.UUID] = []
     try:
-        async for rec in adapter.fetch(query=query):
+        merged = list(await merge_streams(*streams))
+        for rec in merged:
             existing = session.execute(
                 select(SourceRecord).where(
                     SourceRecord.source_key == rec.source_key,
