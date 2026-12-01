@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     groq_api_key: str = Field("", alias="GROQ_API_KEY")
     groq_model: str = Field("llama-3.3-70b-versatile", alias="GROQ_MODEL")
     gemini_api_key: str = Field("", alias="GEMINI_API_KEY")
-    gemini_model: str = Field("gemini-2.0-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field("gemini-flash-lite-latest", alias="GEMINI_MODEL")
     cerebras_api_key: str = Field("", alias="CEREBRAS_API_KEY")
     cerebras_model: str = Field("llama3.3-70b", alias="CEREBRAS_MODEL")
 
