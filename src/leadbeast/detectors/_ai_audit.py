@@ -48,22 +48,23 @@ async def audit_business(business: dict[str, Any]) -> dict[str, Any]:
     if not name:
         return {}
 
-    # Build the fallback chain: try the primary (Groq) first — fast when
-    # it works; if it 429s or any other error bubbles up, retry the
-    # same prompt against Gemini. Either provider on its own hits
-    # ~70% rate-limit under our burst pattern; the two in series cover
-    # each other's quotas.
+    # Audit uses Gemini FIRST — structured JSON output is Gemini's
+    # strength, its 15 req/min free tier is plenty for one call per
+    # business, and reserving it for audits keeps Groq's tighter burst
+    # cap free for the draft stage which needs the speed.
+    # Falls back to the registered provider (Groq by default) if
+    # Gemini is unreachable or 429s.
     from leadbeast.adapters.model.gemini import GeminiModel
     from leadbeast.config import get_settings
 
     settings = get_settings()
     providers: list[ModelClient] = []
-    try:
-        providers.append(registry.get(ModelClient))  # whatever the app registered (usually Groq)
-    except LookupError:
-        pass
     if settings.gemini_api_key:
         providers.append(GeminiModel())
+    try:
+        providers.append(registry.get(ModelClient))  # Groq fallback
+    except LookupError:
+        pass
     if not providers:
         return {}
     client = providers[0]  # for the prompt-build block below
