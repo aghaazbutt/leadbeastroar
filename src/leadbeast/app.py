@@ -47,6 +47,11 @@ from leadbeast.ui import routes as ui_routes
 log = get_logger("app")
 
 
+def register_adapters() -> None:
+    """Public alias — callable from the worker entrypoint too."""
+    _register_adapters()
+
+
 def _register_adapters() -> None:
     s = get_settings()
 

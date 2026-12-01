@@ -59,8 +59,18 @@ def _begin_stage(
     stage: StageName,
     run_id: uuid.UUID,
 ) -> PipelineRun | None:
-    """Create a pipeline_run row. Returns None if (business, campaign, stage, run)
-    already ran (idempotency)."""
+    """Create a pipeline_run row. Returns None if:
+      - idempotency: (business, campaign, stage, run) already ran, OR
+      - the referenced business or campaign no longer exists (stale job
+        from a wiped DB — the FK insert would blow up otherwise and
+        poison the worker).
+    """
+    if session.get(Business, business_id) is None:
+        log.info("stage.skip.business_missing", business_id=str(business_id), stage=stage.value)
+        return None
+    if session.get(Campaign, campaign_id) is None:
+        log.info("stage.skip.campaign_missing", campaign_id=str(campaign_id), stage=stage.value)
+        return None
     existing = session.execute(
         select(PipelineRun).where(
             PipelineRun.business_id == business_id,
