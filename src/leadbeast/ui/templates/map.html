@@ -35,17 +35,23 @@
     {% set new = request.query_params.get('ingested', '0') %}
     {% set total = request.query_params.get('enrolled', new) %}
     {% set q = request.query_params.get('queued', '0') %}
-    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm">
-      ✓ Enrolled <b>{{ total }}</b> business(es) into the selected campaign
-      {% if new != '0' and new != total %}
-        (<b>{{ new }}</b> new, {{ (total|int) - (new|int) }} already in the DB from an earlier ingest).
-      {% else %}
-        ({{ new }} new).
-      {% endif %}
-      {% if q and q != '0' %}
-        Detect / score / draft jobs queued for <b>{{ q }}</b> — the worker is running them in the background.
-        Refresh <a class="underline" href="/ui/opportunities">Opportunities</a> in a minute.
-      {% endif %}
+    {% set ingested_campaign = request.query_params.get('campaign') %}
+    <div class="panel p-3 mb-4 border-l-4 border-emerald-600 bg-emerald-50 text-sm flex items-center justify-between gap-4">
+      <div>
+        ✓ Enrolled <b>{{ total }}</b> business(es) into the selected campaign
+        {% if new != '0' and new != total %}
+          (<b>{{ new }}</b> new, {{ (total|int) - (new|int) }} already in the DB from an earlier ingest).
+        {% else %}
+          ({{ new }} new).
+        {% endif %}
+        {% if q and q != '0' %}
+          Detect / score / draft queued for <b>{{ q }}</b> — worker is running them in background.
+        {% endif %}
+      </div>
+      <a href="/ui/opportunities{% if ingested_campaign %}?campaign={{ ingested_campaign }}{% endif %}"
+         class="btn-primary text-xs py-1.5 px-3 whitespace-nowrap">
+        View {{ total }} opportunities →
+      </a>
     </div>
   {% endif %}
 
@@ -214,7 +220,11 @@
             <input type="hidden" name="radius_km" value="{{ radius_km }}">
             <select name="campaign_id" required class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"
                     {% if not campaigns %}disabled{% endif %}>
-              {% if campaigns|length == 1 %}
+              {% if preselect_campaign_id %}
+                {% for c in campaigns %}
+                  <option value="{{ c.id }}" {% if c.id == preselect_campaign_id %}selected{% endif %}>{{ c.name }}</option>
+                {% endfor %}
+              {% elif campaigns|length == 1 %}
                 <option value="{{ campaigns[0].id }}" selected>{{ campaigns[0].name }}</option>
               {% else %}
                 <option value="">— pick a campaign —</option>

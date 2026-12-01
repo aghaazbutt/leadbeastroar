@@ -1886,6 +1886,7 @@ def map_view(
     lng: str | None = None,
     radius_km: str | None = None,
     category: str | None = None,
+    campaign: str | None = None,
 ) -> HTMLResponse:
     # Form submissions produce empty strings for omitted number inputs — tolerate them.
     def _num(v: str | None) -> float | None:
@@ -1986,6 +1987,18 @@ def map_view(
         ).all()
     ]
 
+    # Pre-select the campaign on the ingest form if ?campaign=<id> given.
+    preselect_campaign_id: str | None = None
+    if campaign:
+        try:
+            cid = uuid.UUID(campaign)
+            if session.execute(
+                select(Campaign.id).where(Campaign.id == cid)
+            ).scalar_one_or_none() is not None:
+                preselect_campaign_id = str(cid)
+        except ValueError:
+            pass
+
     return _TEMPLATES.TemplateResponse(
         request,
         "map.html",
@@ -2002,6 +2015,7 @@ def map_view(
             "results": results,
             "searched": searched,
             "campaigns": _list_active_campaigns(session),
+            "preselect_campaign_id": preselect_campaign_id,
             "dominant_city": dominant_city,
             "dominant_region": dominant_region,
         },
@@ -2152,6 +2166,7 @@ async def map_ingest(
         url=(
             f"/ui/map?lat={lat}&lng={lng}&radius_km={radius_km}"
             f"&ingested={new_count}&enrolled={enrolled}&queued={queued}"
+            f"&campaign={campaign_id}"
         ),
         status_code=status.HTTP_303_SEE_OTHER,
     )
@@ -2240,7 +2255,9 @@ def dialer_queue(
         )
         added += 1
     session.commit()
-    return RedirectResponse(url=f"/ui/dialer?added={added}", status_code=303)
+    # Go straight to the one-at-a-time call console — that's where the
+    # operator makes calls; the kanban at /ui/dialer is for triage.
+    return RedirectResponse(url=f"/ui/dialer/queue?added={added}", status_code=303)
 
 
 @router.post("/dialer/{task_id}/start")

@@ -33,6 +33,14 @@
           {% endfor %}
         </select>
       </form>
+      {% if kpis.class_ab %}
+        <form method="post" action="/ui/dialer/queue" class="inline">
+          <input type="hidden" name="limit" value="{{ kpis.class_ab }}">
+          <button class="btn-primary" title="Load the top-{{ kpis.class_ab }} scored businesses into the Dialer queue and open it">
+            Call Class A/B →
+          </button>
+        </form>
+      {% endif %}
       <a href="/ui/opportunities/export.csv{% if active_campaign %}?campaign={{ active_campaign.id }}{% endif %}{% if active_class != 'ALL' %}{% if active_campaign %}&{% else %}?{% endif %}cls={{ active_class }}{% endif %}"
          class="btn-ghost">Export CSV</a>
       <a href="/ui/campaigns" class="btn-ghost">New campaign</a>
